@@ -3,6 +3,7 @@ import { api } from '../api';
 import type { Ctx } from '../App';
 import type { AgentRun, AgentScenario, AgentStep } from '../types';
 import { DecisionPill } from '../components/ui';
+import { IncidentReplay } from '../components/IncidentReplay';
 
 /**
  * The demo that matters: the same support agent, the same poisoned email, run twice.
@@ -208,6 +209,9 @@ export const LiveAgent: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
       <div className="grid gap-4 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))' }}>
         <Column label="Without Firebreak" run={runs[0]} shown={shown[0]} busy={busy} since={since} isProtected={false} />
         <Column label="With Firebreak" run={runs[1]} shown={shown[1]} busy={busy} since={since} isProtected />
+      </div>
+      <div className="section">
+        <IncidentReplay toast={toast} />
       </div>
     </>
   );

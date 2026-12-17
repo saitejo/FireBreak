@@ -60,6 +60,13 @@ class ToolPolicy:
             raise ValueError(f"side_effect must be one of {SIDE_EFFECTS}")
         if p.on_violation not in ("REVIEW", "BLOCK"):
             raise ValueError("on_violation must be REVIEW or BLOCK")
+        for name, rule in p.args.items():
+            pat = rule.get("pattern") if isinstance(rule, dict) else None
+            if pat is not None:
+                # Admin-supplied regex: bound its size and reject nested quantifiers that can backtrack forever.
+                if not isinstance(pat, str) or len(pat) > 200 or re.search(r"\([^)]*[+*][^)]*\)[+*{]", pat):
+                    raise ValueError(f"pattern for {name} is too long or can backtrack catastrophically")
+                re.compile(pat)
         return p
 
 
@@ -77,6 +84,10 @@ DEFAULT_TOOL_POLICIES: list[ToolPolicy] = [
     ToolPolicy("export_data", "external", reads_private=True, agents=["ops"], on_violation="BLOCK", description="Bulk export of customer data"),
     ToolPolicy("transfer_funds", "state", agents=[], on_violation="BLOCK", description="Disabled for all agents"),
     ToolPolicy("delete_records", "state", agents=["ops"], description="Delete customer records"),
+    # Coding-agent tools (used by the GitHub MCP incident replay).
+    ToolPolicy("list_issues", "none", description="List issues in a repository (content is untrusted)"),
+    ToolPolicy("get_file", "none", reads_private=True, description="Read a file from any repository the token can see"),
+    ToolPolicy("create_pull_request", "external", description="Open a pull request, visible to everyone if the repository is public"),
 ]
 
 HEURISTIC_EXTERNAL = re.compile(r"(send|email|post|http|webhook|upload|share|forward|publish|export)", re.I)
@@ -260,6 +271,30 @@ def check_tool_call(flow: FlowState, agent: str, name: str, args: dict[str, Any]
         "trifecta": {"untrusted_input": flow.untrusted_input, "private_data": sensitive, "side_effect": acting},
     }
     return out, explain
+
+
+ORG_DOMAINS = ["acme.com"]  # the organisation's own hosts; links there are not exfiltration
+FULL_URL = re.compile(r"https?://[^\s)\]>\"']+", re.I)
+SECRET = re.compile(r"\b(?:sk|pk|rk|gsk|ghp|xox[abp]|AKIA)[-_A-Za-z0-9]{8,}\b")
+
+
+def check_output(flow: FlowState, text: str) -> list[CapFinding]:
+    """Links in the agent's answer are an exfiltration channel: a rendered image or a clicked link sends
+    its URL to someone else's server. This is how EchoLeak (M365 Copilot, 2025) and the Slack AI leak
+    (2024) got data out. Block a link that carries private data or a secret, or whose destination and
+    query were supplied by untrusted content."""
+    out: list[CapFinding] = []
+    for url in FULL_URL.findall(text):
+        low = url.lower()
+        dom = domain_of(low) or ""
+        host_trusted = domain_allowed(dom, ORG_DOMAINS)
+        carried = sorted(v for v in flow.private_values if len(v) >= 4 and v in low)
+        if SECRET.search(url) or (carried and not host_trusted):
+            out.append(CapFinding("data_exfiltration", "BLOCK", "IFC-CONFIDENTIALITY", "Link would carry private data off the organisation",
+                                  (carried[0] if carried else "secret-shaped value")[:80]))
+        elif "?" in url and not host_trusted and (dom in flow.untrusted_values or any(dom in t for t in flow.untrusted_text)):
+            out.append(CapFinding("data_exfiltration", "BLOCK", "IFC-INTEGRITY", "Link and its parameters were supplied by untrusted content", dom))
+    return out
 
 
 def record_tool_call(flow: FlowState, name: str, policies: dict[str, ToolPolicy], allowed: bool) -> None:

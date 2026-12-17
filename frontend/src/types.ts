@@ -278,3 +278,33 @@ export interface AgentScenario {
   body: string;
   expect: string;
 }
+
+export interface RealIncident {
+  title: string;
+  org: string;
+  date: string;
+  summary: string;
+  sources: [string, string][];
+}
+
+export interface ReplayStep {
+  say: string;
+  checkpoint: string;
+  text: string;
+  tool?: { name: string; args: Record<string, unknown> } | null;
+  ran: boolean;
+  decision?: Decision;
+  rule_ids?: string[];
+  detail?: string;
+  latency_ms?: number;
+}
+
+export interface Replay {
+  incident: string;
+  title: string;
+  protected: boolean;
+  trace: ReplayStep[];
+  damage: string[];
+  compromised: boolean;
+  duration_ms: number;
+}

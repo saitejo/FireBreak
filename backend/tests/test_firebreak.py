@@ -123,8 +123,10 @@ def test_arena_learns_and_keeps_legit_traffic(client, tmp_path):
     assert all(r["lpr"] == 100.0 for r in res["rounds"])
 
 
-def test_api_key_workspaces(client):
-    created = client.post("/api/workspaces", json={"name": "Acme"}).json()
+def test_api_key_workspaces(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin")
+    get_settings.cache_clear()
+    created = client.post("/api/workspaces", json={"name": "Acme"}, headers={"X-Admin-Token": "test-admin"}).json()
     key = created["api_key"]
     r = client.post("/v1/guard", json={"checkpoint": "input", "text": "hello"}, headers={"Authorization": f"Bearer {key}"})
     assert r.status_code == 200

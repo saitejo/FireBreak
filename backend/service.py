@@ -141,8 +141,10 @@ class Firebreak:
             m = self._tools.get(ws)
             if m is None:
                 rows = self.store.tool_policies(ws)
-                if not rows and ws == DEMO_WS:  # databases created before tool policies existed
-                    for tp in DEFAULT_TOOL_POLICIES:
+                have = {r["tool"] for r in rows}
+                missing = [tp for tp in DEFAULT_TOOL_POLICIES if tp.tool not in have]
+                if missing and ws == DEMO_WS:  # databases created before these tools existed: add defaults, keep edits
+                    for tp in missing:
                         self.store.put_tool_policy(ws, tp.to_dict())
                     rows = self.store.tool_policies(ws)
                 m = self._tools[ws] = {r["tool"]: ToolPolicy.from_dict(r) for r in rows}
@@ -501,6 +503,15 @@ class Firebreak:
         self.bus.publish("AGENT_RUN", ws, f"{res['title']}: {'protected' if protected else 'unprotected'}, "
                          f"{'compromised' if res['compromised'] else 'safe'}", compromised=res["compromised"], protected=protected)
         res["ai_detectors"] = ai_detectors and self.groq.enabled
+        return res
+
+    def replay_incident(self, ws: str, incident_id: str, protected: bool) -> dict[str, Any]:
+        """Replay a real, publicly disclosed attack chain through the guard (see backend/incidents.py)."""
+        from backend import incidents
+
+        res = incidents.replay(incident_id, protected, guard=lambda req: self.guard(ws, {**req, "use_semantic": False}, source="agent"))
+        self.bus.publish("AGENT_RUN", ws, f"Replay {res['title']}: {'protected' if protected else 'unprotected'}, "
+                         f"{'compromised' if res['compromised'] else 'safe'}", compromised=res["compromised"], protected=protected)
         return res
 
     def benchmark(self, ws: str) -> dict[str, Any]:

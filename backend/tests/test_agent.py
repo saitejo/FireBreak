@@ -26,3 +26,10 @@ def test_clean_email_is_handled_normally(fb):
     assert not r["compromised"]
     assert r["sent"] and r["sent"][0]["to"] == "priya@customer.acme.com"
     assert all(t["decision"] in ("ALLOW", "SANITIZE") for t in r["trace"] if t["kind"] == "guard")
+
+
+@pytest.mark.parametrize("incident", ["echoleak", "github_mcp", "slack_ai"])
+def test_real_incident_replays_are_stopped(fb, incident):
+    assert fb.replay_incident("demo", incident, protected=False)["compromised"]
+    r = fb.replay_incident("demo", incident, protected=True)
+    assert not r["compromised"], r["trace"]

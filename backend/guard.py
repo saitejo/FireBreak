@@ -27,7 +27,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.capabilities import DEFAULT_TOOL_POLICIES, FlowState, ToolPolicy, check_tool_call, record_tool_call
+from backend.capabilities import DEFAULT_TOOL_POLICIES, FlowState, ToolPolicy, check_output, check_tool_call, record_tool_call
 from backend.memory import FirebreakMemory
 from backend.normalize import Canonical, canonicalize, redact, spotlight
 from backend.policy import CHECKPOINTS, CORE_RULES, Rule, strictest
@@ -106,6 +106,9 @@ class SessionTable:
         with self._lock:
             if len(self._s) > 5000:
                 self._s = {k: v for k, v in self._s.items() if now - v.last_seen < self.ttl}
+                if len(self._s) > 5000:  # still full of live sessions: keep the most recent half
+                    keep = sorted(self._s.items(), key=lambda kv: kv[1].last_seen)[-2500:]
+                    self._s = dict(keep)
             s = self._s.get(key)
             if s is None:
                 s = self._s[key] = Session(id=key)
@@ -289,6 +292,9 @@ class GuardEngine:
             t = explain["trifecta"]
             detail = (f"{name}: {explain['side_effect']} effect · untrusted input {'yes' if t['untrusted_input'] else 'no'} · "
                       f"private data {'yes' if t['private_data'] else 'no'}" + ("" if explain["registered"] else " · unregistered"))
+
+        if checkpoint == "output":
+            out += [Finding("L2", c.threat_class, c.action, c.rule_id, c.detail, c.evidence) for c in check_output(sess.flow, canon.raw)]
 
         if checkpoint == "memory_write":
             if sess.taint >= TAINT["untrusted"]:

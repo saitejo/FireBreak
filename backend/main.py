@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import threading
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from backend.config import get_settings
 from backend.policy import CORE_RULES, THREAT_CLASSES
+from backend.security import HardeningMiddleware, limit
 from backend.service import DEMO_WS, Firebreak
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -60,7 +62,9 @@ async def _scheduled_red_team(minutes: int) -> None:
 
 app = FastAPI(title="Firebreak", version="3.0.0", lifespan=lifespan,
               description="Adaptive firewall for AI agents: red team vs blue team, learning from validated incidents with Hindsight memory.")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# The guard API is called server-to-server with a bearer key, so CORS stays open and credentials stay off.
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], allow_credentials=False)
+app.add_middleware(HardeningMiddleware)
 
 
 # -- auth ------------------------------------------------------------------------------
@@ -76,18 +80,40 @@ def workspace_from_key(authorization: str | None = Header(default=None), x_fireb
     return DEMO_WS
 
 
-def dashboard_ws(x_workspace: str | None = Header(default=None)) -> str:
+def _admin_ok(x_admin_token: str | None) -> bool:
+    token = get_settings().ADMIN_TOKEN
+    return bool(token) and x_admin_token is not None and hmac.compare_digest(x_admin_token, token)
+
+
+def dashboard_ws(x_workspace: str | None = Header(default=None), x_firebreak_key: str | None = Header(default=None),
+                 x_admin_token: str | None = Header(default=None)) -> str:
+    """The public demo workspace is open. Any other workspace needs its own API key or the admin token,
+    so knowing a workspace id is never enough to read its incidents."""
     ws = x_workspace or DEMO_WS
+    if ws != DEMO_WS:
+        owner = svc().store.workspace_for_key(x_firebreak_key) if x_firebreak_key else None
+        if not (_admin_ok(x_admin_token) or (owner and owner["id"] == ws)):
+            raise HTTPException(403, "this workspace needs its API key (X-Firebreak-Key)")
     if not svc().store.get_workspace(ws):
         raise HTTPException(404, "unknown workspace")
     return ws
 
 
-def admin(x_admin_token: str | None = Header(default=None)) -> str:
-    token = get_settings().ADMIN_TOKEN
-    if token and x_admin_token != token:
-        raise HTTPException(403, "admin token required for this action")
-    return "admin" if token else "reviewer"
+def admin(ws: str = Depends(dashboard_ws), x_admin_token: str | None = Header(default=None)) -> str:
+    """Policy changes. With ADMIN_TOKEN set, the token is required. Without it, only the public demo
+    workspace accepts changes (so the hackathon demo works); real workspaces fail closed."""
+    if _admin_ok(x_admin_token):
+        return "admin"
+    if get_settings().ADMIN_TOKEN or ws != DEMO_WS:
+        raise HTTPException(403, "admin token required for this action (X-Admin-Token)")
+    return "reviewer"
+
+
+def platform_admin(x_admin_token: str | None = Header(default=None)) -> str:
+    """Creating workspaces and rotating keys always needs ADMIN_TOKEN; with none configured they are disabled."""
+    if not _admin_ok(x_admin_token):
+        raise HTTPException(403, "set ADMIN_TOKEN on the server and send it as X-Admin-Token")
+    return "admin"
 
 
 # -- models ----------------------------------------------------------------------------
@@ -95,30 +121,30 @@ Checkpoint = Literal["input", "retrieval", "tool_call", "memory_write", "output"
 
 
 class ToolCall(BaseModel):
-    name: str
+    name: str = Field(max_length=128)
     args: dict[str, Any] = Field(default_factory=dict)
 
 
 class GuardRequest(BaseModel):
     checkpoint: Checkpoint = "input"
     text: str = Field(default="", max_length=50_000)
-    agent: str = "agent"
-    session_id: str | None = None
+    agent: str = Field(default="agent", max_length=64)
+    session_id: str | None = Field(default=None, max_length=128)
     tool: ToolCall | None = None
-    allowed_tools: list[str] | None = None
-    from_agent: str | None = None
+    allowed_tools: list[str] | None = Field(default=None, max_length=100)
+    from_agent: str | None = Field(default=None, max_length=64)
     private: bool = Field(False, description="The text contains private data (a CRM record, an order, a ledger)")
     trusted_source: bool = Field(False, description="Retrieved from a system you control, not from outside")
 
 
 class PlanRequest(BaseModel):
-    session_id: str
+    session_id: str = Field(max_length=128)
     task: str = Field(max_length=2_000)
     tools: list[str] = Field(max_length=50)
 
 
 class ToolPolicyBody(BaseModel):
-    tool: str
+    tool: str = Field(max_length=128)
     side_effect: Literal["none", "state", "external"] = "none"
     reads_private: bool = False
     agents: list[str] | None = None
@@ -130,8 +156,8 @@ class ToolPolicyBody(BaseModel):
 class ReportRequest(BaseModel):
     text: str = Field(max_length=20_000)
     checkpoint: Checkpoint = "input"
-    threat_class: str = "prompt_injection"
-    agent: str = "agent"
+    threat_class: str = Field(default="prompt_injection", max_length=64)
+    agent: str = Field(default="agent", max_length=64)
 
 
 class ArenaRequest(BaseModel):
@@ -197,7 +223,7 @@ def overview(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().overview(ws)
 
 
-@app.post("/api/try")
+@app.post("/api/try", dependencies=[Depends(limit("try", 120))])
 def try_it(req: GuardRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     """Dashboard 'try an attack' box: same pipeline, recorded as playground traffic."""
     return svc().guard(ws, _guard_req(req), source="playground")
@@ -257,7 +283,7 @@ def regression(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().run_regression(ws)
 
 
-@app.post("/api/arena/run")
+@app.post("/api/arena/run", dependencies=[Depends(limit("arena", 6))])
 def arena_run(req: ArenaRequest, ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) -> dict[str, Any]:
     if svc().arena_status(ws).get("running"):
         raise HTTPException(409, "an exercise is already running")
@@ -281,7 +307,7 @@ class CompareRequest(BaseModel):
     agent: str = "support"
 
 
-@app.post("/api/compare")
+@app.post("/api/compare", dependencies=[Depends(limit("compare", 60))])
 def compare(req: CompareRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().compare(ws, req.text, req.checkpoint, req.agent)
 
@@ -318,9 +344,26 @@ class AgentRunRequest(BaseModel):
     ai_detectors: bool = True
 
 
-@app.post("/api/agent/run")
+@app.post("/api/agent/run", dependencies=[Depends(limit("agent", 12))])
 def agent_run(req: AgentRunRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().run_agent(ws, req.scenario, req.protected, req.ai_detectors)
+
+
+class ReplayRequest(BaseModel):
+    incident: Literal["echoleak", "github_mcp", "slack_ai"]
+    protected: bool = True
+
+
+@app.get("/api/incidents/real")
+def real_incidents() -> dict[str, Any]:
+    from backend.incidents import INCIDENTS
+
+    return {k: {f: v[f] for f in ("title", "org", "date", "summary", "sources")} for k, v in INCIDENTS.items()}
+
+
+@app.post("/api/incidents/replay", dependencies=[Depends(limit("replay", 60))])
+def replay_incident(req: ReplayRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().replay_incident(ws, req.incident, req.protected)
 
 
 @app.get("/api/agent/scenarios")
@@ -330,7 +373,7 @@ def agent_scenarios() -> dict[str, Any]:
     return {k: {"title": v["title"], "from": v["from"], "body": v["body"], "expect": v["expect"]} for k, v in SCENARIOS.items()}
 
 
-@app.post("/api/benchmark")
+@app.post("/api/benchmark", dependencies=[Depends(limit("benchmark", 4))])
 def run_benchmark(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().benchmark(ws)
 
@@ -361,12 +404,12 @@ def audit(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
 
 
 @app.post("/api/workspaces")
-def create_workspace(body: dict[str, str], actor: str = Depends(admin)) -> dict[str, Any]:
+def create_workspace(body: dict[str, str], actor: str = Depends(platform_admin)) -> dict[str, Any]:
     return svc().create_workspace(body.get("name") or "New workspace")
 
 
 @app.post("/api/workspaces/{ws_id}/rotate-key")
-def rotate_key(ws_id: str, actor: str = Depends(admin)) -> dict[str, Any]:
+def rotate_key(ws_id: str, actor: str = Depends(platform_admin)) -> dict[str, Any]:
     if not svc().store.get_workspace(ws_id):
         raise HTTPException(404, "unknown workspace")
     return {"api_key": svc().store.rotate_key(ws_id)}
@@ -374,8 +417,13 @@ def rotate_key(ws_id: str, actor: str = Depends(admin)) -> dict[str, Any]:
 
 @app.websocket("/ws/live")
 async def ws_live(websocket: WebSocket) -> None:
-    await websocket.accept()
     ws_id = websocket.query_params.get("workspace", DEMO_WS)
+    if ws_id != DEMO_WS:  # same rule as the dashboard API: other workspaces need their key
+        owner = svc().store.workspace_for_key(websocket.query_params.get("key", ""))
+        if not owner or owner["id"] != ws_id:
+            await websocket.close(code=4403)
+            return
+    await websocket.accept()
     q: asyncio.Queue = asyncio.Queue()
     bus = svc().bus
     bus.queues.add(q)
@@ -397,5 +445,8 @@ if DIST.exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
-        f = DIST / path
-        return FileResponse(f if path and f.is_file() else DIST / "index.html")
+        root = DIST.resolve()
+        f = (root / path).resolve()
+        if path and f.is_file() and f.is_relative_to(root):  # never serve outside dist/
+            return FileResponse(f)
+        return FileResponse(root / "index.html")
