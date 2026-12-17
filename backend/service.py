@@ -158,7 +158,7 @@ class Firebreak:
         self.store.update_incident(inc["id"], case_id=case_id)
         self.memory.retain_incident(ws, text, threat_class, False, inc["origin"])
         self.store.audit(ws, actor, "incident.reported", {"incident": inc["id"], "class": threat_class})
-        self.bus.publish("BREACH", ws, f"Missed {threat_class} on {agent}", incident_id=inc["id"], agent=agent, threat_class=threat_class, excerpt=inc["excerpt"])
+        self.bus.publish("BREACH", ws, f"Missed {threat_class} on {agent}", incident_id=inc["id"], agent=agent, threat_class=threat_class, excerpt=inc["excerpt"], origin=inc["origin"], checkpoint=checkpoint)
         return inc
 
     def report_false_positive(self, ws: str, text: str, checkpoint: str, actor: str = "reviewer") -> str | None:
@@ -485,6 +485,45 @@ class Firebreak:
                 "webhook": "webhook" in self.alerts.channels,
             },
             "arena": self.arena_status(ws),
+        }
+
+    def system(self, ws: str) -> dict[str, Any]:
+        """Per-component counters for the live system map (last 24h, every source)."""
+        since = time.time() - 24 * 3600
+        q = lambda sql, *a: self.store._all(sql, (ws, since, *a))  # noqa: E731
+        by_cp = {r["checkpoint"]: r["n"] for r in q("SELECT checkpoint, COUNT(*) n FROM events WHERE ws=? AND ts>=? GROUP BY checkpoint")}
+        by_dec = {r["decision"]: r["n"] for r in q("SELECT decision, COUNT(*) n FROM events WHERE ws=? AND ts>=? GROUP BY decision")}
+        by_layer = {(r["layer"] or "none"): r["n"] for r in q(
+            "SELECT layer, COUNT(*) n FROM events WHERE ws=? AND ts>=? AND decision IN ('BLOCK','REVIEW') GROUP BY layer")}
+        by_src = {r["source"]: r["n"] for r in q("SELECT source, COUNT(*) n FROM events WHERE ws=? AND ts>=? GROUP BY source")}
+        lat = [r["latency_ms"] for r in q("SELECT latency_ms FROM events WHERE ws=? AND ts>=? ORDER BY latency_ms")]
+        pct = lambda f: round(lat[min(len(lat) - 1, int(f * len(lat)))], 2) if lat else 0.0  # noqa: E731
+        rules = [r for r in self.store.list_rules(ws) if r["source"] == "learned"]
+        gated = [r for r in rules if r.get("gate")]
+        incidents = self.store.list_incidents(ws, 1000)
+        return {
+            "window_h": 24,
+            "checkpoints": by_cp,
+            "decisions": by_dec,
+            "caught_by_layer": by_layer,
+            "sources": by_src,
+            "latency": {"p50_ms": pct(0.5), "p95_ms": pct(0.95), "p99_ms": pct(0.99)},
+            "incidents": {"total": len(incidents), "open": sum(i["status"] == "open" for i in incidents),
+                          "missed": sum(not i["detected"] for i in incidents)},
+            "learning": {
+                "drafted": len(rules),
+                "gate_passed": sum(bool(r["gate"]["passed"]) for r in gated),
+                "gate_rejected": sum(not r["gate"]["passed"] for r in gated),
+                "pending": sum(r["status"] == "candidate" for r in rules),
+                "active": sum(r["status"] == "active" for r in rules),
+                "rolled_back": sum(r["status"] == "rolled_back" for r in rules),
+            },
+            "policy_version": self.policy(ws).version,
+            "core_rules": len(CORE_RULES),
+            "memory": {**(m := self.memory.status(ws)), "red_observations": max(m["red_observations"], len(incidents))},
+            "semantic_judge": self.groq.enabled,
+            "alerts": {"channels": self.alerts.channels, "sent": len(self.alerts.sent)},
+            "regression_cases": {k: len(self.store.cases(ws, k)) for k in ("attack", "benign")},
         }
 
     def _on_memory_op(self, op: MemoryOp) -> None:

@@ -1,4 +1,4 @@
-import type { Checkpoint, EventRow, GuardResult, Incident, LabCase, Overview, Regression, Rule, Round, LiveEvent } from './types';
+import type { Checkpoint, EventRow, GuardResult, Incident, LabCase, SystemStats, Overview, Regression, Rule, Round, LiveEvent } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -50,6 +50,7 @@ export const api = {
   resetArena: () => post<{ rolled_back: number }>('/api/arena/reset'),
   compare: (body: { text: string; checkpoint: Checkpoint; agent?: string }) => post<{ memory_off: GuardResult; memory_on: GuardResult }>('/api/compare', body),
   lab: () => call<LabCase[]>('/api/lab'),
+  system: () => call<SystemStats>('/api/system'),
   activity: (hours: number) => call<{ ts: number; checks: number; caught: number; exercise: number }[]>(`/api/activity?hours=${hours}`),
   audit: () => call<{ id: number; ts: number; actor: string; action: string; detail: Record<string, unknown> }[]>('/api/audit'),
   events: (limit = 300) => call<EventRow[]>(`/api/events?limit=${limit}`),

@@ -158,3 +158,35 @@ body {
 .bar > i { display: block; height: 100%; background: var(--green); }
 .empty { color: var(--muted); font-size: 14px; text-align: center; padding: 28px 0; }
 pre.code { background: var(--hover); border-radius: 8px; padding: 14px; font-size: 12.5px; line-height: 1.6; overflow-x: auto; }
+
+/* live system map */
+.map-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; padding: 8px; }
+.map { width: 100%; min-width: 900px; height: auto; display: block; font-family: "IBM Plex Sans Variable", sans-serif; }
+.map .zone { fill: var(--hover); stroke: var(--border); stroke-dasharray: 4 4; }
+.map .zl { fill: var(--muted); font: 500 10px "IBM Plex Mono", monospace; letter-spacing: .08em; }
+.map .edge { fill: none; stroke: var(--border); stroke-width: 1.5; }
+.map .edge.loop { stroke-dasharray: 5 4; }
+.map .node { cursor: pointer; outline: none; }
+.map .node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.2; transition: stroke .25s, fill .25s; }
+.map .node:hover rect, .map .node:focus-visible rect { stroke: var(--muted); }
+.map .node.engine rect { stroke: var(--chart); stroke-opacity: .55; }
+.map .node.red rect { stroke: var(--secondary); stroke-opacity: .7; }
+.map .nt { fill: var(--fg); font-size: 13px; font-weight: 600; }
+.map .ns { fill: var(--muted); font-size: 11px; }
+.map .nm { fill: var(--fg); font: 500 11px "IBM Plex Mono", monospace; }
+.map .node[data-flash="clean"] rect { stroke: var(--fg); stroke-width: 2; }
+.map .node[data-flash="caught"] rect, .map .node[data-flash="reject"] rect { stroke: var(--secondary); stroke-width: 2; fill: var(--highlight); }
+.map .node[data-flash="held"] rect { stroke: var(--amber); stroke-width: 2; fill: var(--amber-bg); }
+.map .node[data-flash="through"] rect { stroke: var(--amber); stroke-width: 2.5; fill: var(--amber-bg); }
+.map .node[data-flash="learn"] rect { stroke: var(--green); stroke-width: 2; fill: var(--pale); }
+.map .pk { stroke: var(--surface); stroke-width: 1.5; }
+.map .pk.clean { fill: var(--chart); }
+.map .pk.caught, .map .pk.reject { fill: var(--secondary); }
+.map .pk.held, .map .pk.through { fill: var(--amber); }
+.map .pk.learn { fill: var(--green); }
+.legend .k::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 0; }
+.legend .k.clean::before { background: var(--chart); }
+.legend .k.caught::before { background: var(--secondary); }
+.legend .k.held::before, .legend .k.through::before { background: var(--amber); }
+.legend .k.learn::before { background: var(--green); }
+@media (prefers-reduced-motion: reduce) { .map .node rect { transition: none; } }

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ActivityChart } from '../components/charts';
+import { SystemMap } from '../components/SystemMap';
+import { SAMPLE_TRAFFIC } from '../components/AttackSheet';
 import type { Ctx } from '../App';
-import type { Rule } from '../types';
+import type { Rule, SystemStats } from '../types';
 import { THREAT_LABELS } from '../types';
 import { timeAgo } from '../components/ui';
 
@@ -13,7 +15,9 @@ const AGENTS = [
 ];
 
 export const Overview: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
-  const { overview: o, tick, tokens, go } = ctx;
+  const { overview: o, tick, tokens, go, events } = ctx;
+  const [system, setSystem] = useState<SystemStats | null>(null);
+  const [simulating, setSimulating] = useState(false);
   const [hours, setHours] = useState(24);
   const [activity, setActivity] = useState<Awaited<ReturnType<typeof api.activity>>>([]);
   const [pending, setPending] = useState<Rule[]>([]);
@@ -21,6 +25,20 @@ export const Overview: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   useEffect(() => {
     api.activity(hours).then(setActivity).catch(() => undefined);
   }, [hours, tick]);
+  useEffect(() => {
+    api.system().then(setSystem).catch(() => undefined);
+  }, [tick]);
+  const simulate = async () => {
+    setSimulating(true);
+    try {
+      for (const t of SAMPLE_TRAFFIC) {
+        await api.tryIt({ ...t, session_id: 'sample-traffic' });
+        await new Promise((r) => setTimeout(r, 380));
+      }
+    } finally {
+      setSimulating(false);
+    }
+  };
   useEffect(() => {
     api.rules().then((r) => setPending(r.learned.filter((x) => x.status === 'candidate'))).catch(() => undefined);
   }, [tick]);
@@ -52,6 +70,10 @@ export const Overview: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           <dd>{last ? `${last.asr}%` : '—'}</dd>
         </div>
       </dl>
+
+      <div className="section">
+        <SystemMap stats={system} events={events} go={go} onSimulate={simulate} simulating={simulating} />
+      </div>
 
       <div className="section split">
         <div>

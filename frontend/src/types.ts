@@ -178,3 +178,20 @@ export interface EventRow {
   excerpt: string;
   policy_version: number;
 }
+
+export interface SystemStats {
+  window_h: number;
+  checkpoints: Record<string, number>;
+  decisions: Record<string, number>;
+  caught_by_layer: Record<string, number>;
+  sources: Record<string, number>;
+  latency: { p50_ms: number; p95_ms: number; p99_ms: number };
+  incidents: { total: number; open: number; missed: number };
+  learning: { drafted: number; gate_passed: number; gate_rejected: number; pending: number; active: number; rolled_back: number };
+  policy_version: number;
+  core_rules: number;
+  memory: { mode: string; banks: string[]; validated_lessons: number; red_observations: number };
+  semantic_judge: boolean;
+  alerts: { channels: string[]; sent: number };
+  regression_cases: { attack: number; benign: number };
+}

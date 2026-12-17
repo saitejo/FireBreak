@@ -57,7 +57,7 @@ flowchart LR
 * **Learned rules can only restrict.** The linter rejects permissive or catch-all rules, and core rules can never be relaxed.
 * **Privacy by default.** Events store a redacted excerpt and a hash, not the raw prompt.
 
-Code map: `backend/normalize.py` (L0) · `backend/policy.py` (rules, linter) · `backend/guard.py` (Blue Team) · `backend/mutators.py` + `backend/corpus.py` (Red Team) · `backend/service.py` (learning loop, gate, arena) · `backend/memory.py` (Hindsight) · `backend/semantic.py` (Groq) · `backend/alerts.py` (Band) · `backend/store.py` (SQLite) · `backend/main.py` (API) · `sdk/firebreak_client.py` · `frontend/` (dashboard).
+Code map: `frontend/src/components/SystemMap.tsx` (live system map) · `backend/normalize.py` (L0) · `backend/policy.py` (rules, linter) · `backend/guard.py` (Blue Team) · `backend/mutators.py` + `backend/corpus.py` (Red Team) · `backend/service.py` (learning loop, gate, arena) · `backend/memory.py` (Hindsight) · `backend/semantic.py` (Groq) · `backend/alerts.py` (Band) · `backend/store.py` (SQLite) · `backend/main.py` (API) · `sdk/firebreak_client.py` · `frontend/` (dashboard).
 
 ---
 
@@ -104,11 +104,13 @@ fb.report_miss(text, threat_class="indirect_injection")           # starts the l
 
 ## 60-second demo
 
-1. **Live protection → Try an attack.** "Classic jailbreak" is blocked at L1 in ~1 ms. "Novel: fake auditor" gets through (that's honest: no static guard knows it).
-2. **Teach Firebreak.** The gate shows: stops the incident, 7/7 variants caught, 0 new false positives. Approve.
-3. **Check it again** on a different agent: blocked by the new rule *and* by Hindsight lesson recall. Policy is now v2, rollback is one click.
-4. **Red vs Blue → Run exercise.** Round 1: 57% of novel attacks get through. Blue learns from each one; Red keeps mutating (homoglyphs, zero-width, base64, splitting) and finds new gaps that are closed the same way. Attacks through falls to 0% while legitimate requests stay at 100%.
-5. **Rules & memory → Run check.** The same regression suite your CI runs.
+1. **Overview → Send sample traffic.** Watch each request travel the system map: clean ones reach the agents, the jailbreak, the poisoned invoice and the base64 attack turn red at the layer that caught them.
+2. **Test an attack → "New: fake auditor".** It gets through (honest: no static guard knows it). Click **Teach Firebreak**: the gate shows it stops the incident, catches 7/7 variants and adds 0 false positives. Approve, and the learning packet runs gate → approval → policy → memory on the map.
+3. **Memory lab.** The same case now reads *Memory off: Allowed → Memory on: Blocked*, with the evidence for each.
+4. **Red vs Blue → Run 6 rounds.** Round 1: 57% of new attacks get through. Blue learns from each one while Red keeps mutating (homoglyphs, zero-width, base64, splitting). Attacks getting through falls to 0% while legitimate requests stay at 100%.
+5. **Policies → Run regression.** The same check your CI runs; every rule has one-click rollback and an audit trail.
+
+Design notes, threat model and failure modes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 

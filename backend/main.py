@@ -255,6 +255,11 @@ def compare(req: CompareRequest, ws: str = Depends(dashboard_ws)) -> dict[str, A
     return svc().compare(ws, req.text, req.checkpoint, req.agent)
 
 
+@app.get("/api/system")
+def system(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().system(ws)
+
+
 @app.get("/api/lab")
 def lab(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
     return svc().lab_cases(ws)
