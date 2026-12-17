@@ -5,6 +5,8 @@ import type { Regression, Rule } from '../types';
 import { THREAT_LABELS } from '../types';
 import { RuleProof } from '../components/AttackSheet';
 import { timeAgo } from '../components/ui';
+import { ToolPermissions } from '../components/ToolPermissions';
+import { BenchmarkPanel } from '../components/BenchmarkPanel';
 
 type Rules = Awaited<ReturnType<typeof api.rules>>;
 
@@ -178,6 +180,12 @@ export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             ))}
           </div>
         </div>
+      </div>
+      <div className="section">
+        <ToolPermissions tick={tick} toast={toast} />
+      </div>
+      <div className="section">
+        <BenchmarkPanel tick={tick} />
       </div>
     </>
   );

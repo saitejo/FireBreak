@@ -29,6 +29,47 @@ export interface GuardResult {
   excerpt: string;
   checkpoint: Checkpoint;
   agent: string;
+  capabilities?: Capabilities;
+}
+
+export interface Capabilities {
+  untrusted_input: boolean;
+  private_data: boolean;
+  state_change: boolean;
+  plan: string[] | null;
+  plan_trusted: boolean | null;
+  tracked_values: { untrusted: number; private: number };
+}
+
+export interface ToolPolicy {
+  tool: string;
+  side_effect: 'none' | 'state' | 'external';
+  reads_private: boolean;
+  agents: string[] | null;
+  args: Record<string, Record<string, unknown>>;
+  on_violation: 'REVIEW' | 'BLOCK';
+  description: string;
+}
+
+export interface BenchConfig {
+  label: string;
+  text_attack_success: number;
+  agent_attack_success: number;
+  benign_allowed: number;
+  over_defense_allowed: number;
+  agent_task_utility: number;
+  latency_ms: { p50: number; p95: number };
+  misses: { text: string[]; agent: string[] };
+  false_positives: string[];
+  agent_benign_held: { id: string; decision: string; rules: string[] }[];
+}
+
+export interface Benchmark {
+  ts: number;
+  duration_ms: number;
+  sizes: { text_attacks: number; agent_attacks: number; benign: number; over_defense: number; agent_benign: number };
+  configs: Record<'content_only' | 'firebreak_core' | 'firebreak_learned', BenchConfig>;
+  note: string;
 }
 
 export interface LiveEvent {
@@ -45,7 +86,8 @@ export interface LiveEvent {
     | 'POLICY_CHANGE'
     | 'HERD_IMMUNITY'
     | 'ROUND_COMPLETE'
-    | 'MEMORY_OP';
+    | 'MEMORY_OP'
+    | 'PLAN';
   ts: number;
   message: string;
   [key: string]: unknown;
@@ -88,6 +130,8 @@ export interface Round {
   asr: number;
   lpr: number;
   policy_version: number;
+  queries?: number;
+  operator_evasion?: Record<string, number>;
 }
 
 export interface Overview {
@@ -190,6 +234,7 @@ export interface SystemStats {
   learning: { drafted: number; gate_passed: number; gate_rejected: number; pending: number; active: number; rolled_back: number };
   policy_version: number;
   core_rules: number;
+  tool_policies: number;
   memory: { mode: string; banks: string[]; validated_lessons: number; red_observations: number };
   semantic_judge: boolean;
   alerts: { channels: string[]; sent: number };

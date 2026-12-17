@@ -3,6 +3,7 @@ import { api } from '../api';
 import type { Ctx } from '../App';
 import { LearningCurve } from '../components/charts';
 import { clock } from '../components/ui';
+import { HijackDrill } from '../components/HijackDrill';
 
 const TONE: Record<string, string> = {
   BREACH: 'bad',
@@ -85,7 +86,7 @@ export const RedBlue: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           <div className="flex-1 min-w-[260px]">
             <h2>Run a red-team exercise</h2>
             <p>
-              Red mutates new attacks each round (encoding, homoglyphs, role-play{llm ? ', Groq rewrites' : ''}). Blue turns every breach into a rule, proves it on the regression set, and
+              Red searches for what gets through: each round it chains mutations (paraphrase, encoding, homoglyphs, data wrapping{llm ? ', Groq rewrites' : ''}) and learns which ones evade the current policy. Blue turns every breach into a rule, proves it on the regression set, and
               shares it with every agent.
             </p>
           </div>
@@ -130,6 +131,7 @@ export const RedBlue: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                   <th className="font-normal">Attacks</th>
                   <th className="font-normal">Got through</th>
                   <th className="font-normal">Legit allowed</th>
+                  <th className="font-normal">Red queries</th>
                   <th className="font-normal">Policy</th>
                 </tr>
               </thead>
@@ -142,6 +144,7 @@ export const RedBlue: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                       {r.breaches} · {r.asr}%
                     </td>
                     <td>{r.lpr}%</td>
+                    <td>{r.queries ?? r.attacks}</td>
                     <td className="mono">v{r.policy_version}</td>
                   </tr>
                 ))}
@@ -170,6 +173,9 @@ export const RedBlue: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             ))}
           </div>
         </div>
+      </div>
+      <div className="section">
+        <HijackDrill toast={toast} />
       </div>
     </>
   );

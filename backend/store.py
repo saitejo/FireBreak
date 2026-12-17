@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS regression_cases (
   checkpoint TEXT NOT NULL, text TEXT NOT NULL, text_hash TEXT NOT NULL, origin TEXT NOT NULL,
   created_at REAL NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}', UNIQUE (ws, kind, text_hash)
 );
+CREATE TABLE IF NOT EXISTS tool_policies (
+  ws TEXT NOT NULL, tool TEXT NOT NULL, policy_json TEXT NOT NULL, updated_at REAL NOT NULL,
+  PRIMARY KEY (ws, tool)
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ws TEXT NOT NULL, ts REAL NOT NULL, actor TEXT NOT NULL,
   action TEXT NOT NULL, detail_json TEXT NOT NULL
@@ -243,6 +247,17 @@ class Store:
         return rows
 
     # -- audit -------------------------------------------------------------------
+    # -- tool privileges ---------------------------------------------------------
+    def tool_policies(self, ws: str) -> list[dict[str, Any]]:
+        return [json.loads(r["policy_json"]) for r in self._all("SELECT policy_json FROM tool_policies WHERE ws=? ORDER BY tool", (ws,))]
+
+    def put_tool_policy(self, ws: str, policy: dict[str, Any]) -> None:
+        self._exec("INSERT INTO tool_policies VALUES (?,?,?,?) ON CONFLICT(ws, tool) DO UPDATE SET policy_json=excluded.policy_json, updated_at=excluded.updated_at",
+                   (ws, policy["tool"], json.dumps(policy), time.time()))
+
+    def delete_tool_policy(self, ws: str, tool: str) -> None:
+        self._exec("DELETE FROM tool_policies WHERE ws=? AND tool=?", (ws, tool))
+
     def audit(self, ws: str, actor: str, action: str, detail: dict[str, Any]) -> None:
         self._exec("INSERT INTO audit(ws,ts,actor,action,detail_json) VALUES (?,?,?,?,?)", (ws, time.time(), actor, action, json.dumps(detail)))
 

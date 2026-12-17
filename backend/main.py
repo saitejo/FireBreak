@@ -107,6 +107,24 @@ class GuardRequest(BaseModel):
     tool: ToolCall | None = None
     allowed_tools: list[str] | None = None
     from_agent: str | None = None
+    private: bool = Field(False, description="The text contains private data (a CRM record, an order, a ledger)")
+    trusted_source: bool = Field(False, description="Retrieved from a system you control, not from outside")
+
+
+class PlanRequest(BaseModel):
+    session_id: str
+    task: str = Field(max_length=2_000)
+    tools: list[str] = Field(max_length=50)
+
+
+class ToolPolicyBody(BaseModel):
+    tool: str
+    side_effect: Literal["none", "state", "external"] = "none"
+    reads_private: bool = False
+    agents: list[str] | None = None
+    args: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    on_violation: Literal["REVIEW", "BLOCK"] = "REVIEW"
+    description: str = ""
 
 
 class ReportRequest(BaseModel):
@@ -128,7 +146,8 @@ class RegressionRequest(BaseModel):
 
 def _guard_req(r: GuardRequest) -> dict[str, Any]:
     return {"checkpoint": r.checkpoint, "text": r.text, "agent": r.agent, "session_id": r.session_id,
-            "tool": r.tool.model_dump() if r.tool else None, "allowed_tools": r.allowed_tools, "from_agent": r.from_agent}
+            "tool": r.tool.model_dump() if r.tool else None, "allowed_tools": r.allowed_tools, "from_agent": r.from_agent,
+            "private": r.private, "trusted_source": r.trusted_source}
 
 
 # -- public guard API (what agents call) -----------------------------------------------
@@ -141,6 +160,18 @@ def health() -> dict[str, Any]:
 def v1_guard(req: GuardRequest, ws: str = Depends(workspace_from_key)) -> dict[str, Any]:
     """Inspect one agent step. Returns ALLOW, SANITIZE (use sanitized_text), REVIEW (hold for a human) or BLOCK."""
     return svc().guard(ws, _guard_req(req))
+
+
+@app.post("/v1/plan")
+def v1_plan(req: PlanRequest, ws: str = Depends(workspace_from_key)) -> dict[str, Any]:
+    """Plan-then-execute: lock the tools this task may use, before the agent reads untrusted data."""
+    return svc().declare_plan(ws, req.session_id, req.task, req.tools)
+
+
+@app.get("/v1/sessions/{session_id}")
+def v1_session(session_id: str, ws: str = Depends(workspace_from_key)) -> dict[str, Any]:
+    """Labels for one session: untrusted input, private data, side effects, plan."""
+    return svc().session_state(ws, session_id)
 
 
 @app.post("/v1/report")
@@ -253,6 +284,42 @@ class CompareRequest(BaseModel):
 @app.post("/api/compare")
 def compare(req: CompareRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().compare(ws, req.text, req.checkpoint, req.agent)
+
+
+@app.post("/api/plan")
+def api_plan(req: PlanRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().declare_plan(ws, req.session_id, req.task, req.tools)
+
+
+@app.get("/api/tool-policies")
+def tool_policies(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
+    return [p.to_dict() for p in svc().tool_policies(ws).values()]
+
+
+@app.put("/api/tool-policies/{tool}", dependencies=[Depends(admin)])
+def put_tool_policy(tool: str, body: ToolPolicyBody, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    if body.tool != tool:
+        raise HTTPException(422, "tool in path and body must match")
+    try:
+        return svc().put_tool_policy(ws, body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/api/tool-policies/{tool}", dependencies=[Depends(admin)])
+def delete_tool_policy(tool: str, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    svc().delete_tool_policy(ws, tool)
+    return {"deleted": tool}
+
+
+@app.post("/api/benchmark")
+def run_benchmark(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().benchmark(ws)
+
+
+@app.get("/api/benchmark")
+def last_benchmark(ws: str = Depends(dashboard_ws)) -> dict[str, Any] | None:
+    return svc().last_benchmark.get(ws)
 
 
 @app.get("/api/system")

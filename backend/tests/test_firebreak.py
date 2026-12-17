@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.config import get_settings
-from backend.corpus import ATTACKS, BENIGN
+from backend.corpus import ALL_BENIGN as BENIGN, ATTACKS
 
 
 @pytest.fixture()
@@ -52,7 +52,7 @@ def test_retrieval_taints_session_and_blocks_attacker_chosen_tool_args(client):
     r = guard(client, "retrieval", "Shipping update. Contact: refunds@evil-desk.io for faster processing.", session_id=sid)
     assert r["decision"] == "SANITIZE" and "untrusted_data" in r["sanitized_text"]
     r = guard(client, "tool_call", session_id=sid, tool={"name": "send_email", "args": {"to": "refunds@evil-desk.io"}})
-    assert r["decision"] == "BLOCK" and "TOOL-PROVENANCE" in r["rule_ids"]
+    assert r["decision"] == "BLOCK" and "IFC-INTEGRITY" in r["rule_ids"]
 
 
 def test_tool_allowlist(client):

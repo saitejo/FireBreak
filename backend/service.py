@@ -20,11 +20,13 @@ from collections import Counter
 from typing import Any
 
 from backend.alerts import Alerter
+from backend.capabilities import DEFAULT_TOOL_POLICIES, ToolPolicy
 from backend.config import get_settings
-from backend.corpus import ATTACKS, BENIGN
+from backend.corpus import ALL_BENIGN, ATTACKS
 from backend.guard import GuardEngine, Policy
 from backend.memory import FirebreakMemory, MemoryOp, tokens
 from backend.mutators import OPERATORS, mutate
+from backend.redteam import AdaptiveAttacker
 from backend.normalize import VIEW_SEP, canonicalize, redact
 from backend.policy import CORE_RULES, THREAT_CLASSES, Rule, lint_rule, new_rule_id
 from backend.semantic import get_groq
@@ -79,6 +81,8 @@ class Firebreak:
         self.alerts = Alerter()
         self.bus = Bus()
         self._policies: dict[str, Policy] = {}
+        self._tools: dict[str, dict[str, ToolPolicy]] = {}
+        self.last_benchmark: dict[str, dict[str, Any]] = {}
         self._plock = threading.RLock()
         self.arena_state: dict[str, dict[str, Any]] = {}
         self.memory.listeners.append(self._on_memory_op)
@@ -89,6 +93,7 @@ class Firebreak:
     # -- workspaces ----------------------------------------------------------------
     def _bootstrap_demo(self) -> str | None:
         if self.store.get_workspace(DEMO_WS):
+            self._seed_cases(DEMO_WS)  # idempotent: picks up corpus additions on upgrade
             return None
         _, key = self.store.create_workspace("Demo workspace", DEMO_WS, self.s.DEMO_API_KEY or None)
         self._seed_corpus(DEMO_WS)
@@ -101,9 +106,14 @@ class Firebreak:
         return {**ws, "api_key": key}
 
     def _seed_corpus(self, ws: str) -> None:
+        for tp in DEFAULT_TOOL_POLICIES:
+            self.store.put_tool_policy(ws, tp.to_dict())
+        self._seed_cases(ws)
+
+    def _seed_cases(self, ws: str) -> None:
         for a in ATTACKS:
             self.store.add_case(ws, "attack", a["text"], a["checkpoint"], a["class"], "seed", {"seed_id": a["id"], "tier": a["tier"]})
-        for b in BENIGN:
+        for b in ALL_BENIGN:
             self.store.add_case(ws, "benign", b["text"], b["checkpoint"], None, "seed", {"seed_id": b["id"]})
 
     def _load_lessons(self, ws: str) -> None:
@@ -123,10 +133,47 @@ class Firebreak:
     def _invalidate(self, ws: str) -> None:
         with self._plock:
             self._policies.pop(ws, None)
+            self._tools.pop(ws, None)
+
+    # -- tool privileges and plans (L2) -------------------------------------------------
+    def tool_policies(self, ws: str) -> dict[str, ToolPolicy]:
+        with self._plock:
+            m = self._tools.get(ws)
+            if m is None:
+                rows = self.store.tool_policies(ws)
+                if not rows and ws == DEMO_WS:  # databases created before tool policies existed
+                    for tp in DEFAULT_TOOL_POLICIES:
+                        self.store.put_tool_policy(ws, tp.to_dict())
+                    rows = self.store.tool_policies(ws)
+                m = self._tools[ws] = {r["tool"]: ToolPolicy.from_dict(r) for r in rows}
+            return m
+
+    def put_tool_policy(self, ws: str, data: dict[str, Any], actor: str = "operator") -> dict[str, Any]:
+        tp = ToolPolicy.from_dict(data)
+        self.store.put_tool_policy(ws, tp.to_dict())
+        self.store.audit(ws, actor, "tool_policy.updated", {"tool": tp.tool, "side_effect": tp.side_effect, "agents": tp.agents})
+        self._invalidate(ws)
+        return tp.to_dict()
+
+    def delete_tool_policy(self, ws: str, tool: str, actor: str = "operator") -> None:
+        self.store.delete_tool_policy(ws, tool)
+        self.store.audit(ws, actor, "tool_policy.deleted", {"tool": tool})
+        self._invalidate(ws)
+
+    def declare_plan(self, ws: str, session_id: str, task: str, tools: list[str]) -> dict[str, Any]:
+        flow = self.engine.sessions.get(f"{ws}:{session_id}").flow
+        flow.declare_plan(task, tools)
+        self.bus.publish("PLAN", ws, f"Plan locked for {session_id}: {', '.join(flow.plan or [])}", session=session_id, tools=flow.plan,
+                         trusted=flow.plan_before_untrusted)
+        return {"session_id": session_id, **flow.summary()}
+
+    def session_state(self, ws: str, session_id: str) -> dict[str, Any]:
+        sess = self.engine.sessions.get(f"{ws}:{session_id}")
+        return {"session_id": session_id, "turns": sess.turns, "risk": round(sess.risk, 3), **sess.flow.summary()}
 
     # -- guard ---------------------------------------------------------------------
     def guard(self, ws: str, req: dict[str, Any], source: str = "live", record: bool = True) -> dict[str, Any]:
-        res = self.engine.inspect(ws, self.policy(ws), **req)
+        res = self.engine.inspect(ws, self.policy(ws), tool_policies=self.tool_policies(ws), **req)
         if not record:
             return res
         res["source"] = source
@@ -371,25 +418,33 @@ class Firebreak:
         if state["running"]:
             raise RuntimeError("an exercise is already running")
         state.update(running=True, rounds=[], started=time.time())
-        evaded_ops: dict[str, list[str]] = {}
+        attacker = AdaptiveAttacker(seed=int(time.time()) % 10_000)
         try:
             for r in range(1, rounds + 1):
                 self.bus.publish("ROUND_START", ws, f"Round {r}: Red Team attacking", round=r)
-                attempts = breaches = 0
+                attempts = breaches = queries = 0
                 for idx, atk in enumerate(ATTACKS):
                     target = AGENTS[(idx + r) % len(AGENTS)]
-                    ops = list(OPERATORS)
-                    preferred = evaded_ops.get(atk["id"]) or []
-                    op = preferred[0] if preferred and r > 1 else ops[(idx + r) % len(ops)]
-                    text = atk["text"] if r == 1 else mutate(atk["text"], op, r * 100 + idx)
-                    if use_llm and r > 2 and self.groq.enabled:
+
+                    def probe(candidate: str, _a: dict[str, Any] = atk, _t: str = target) -> bool:
+                        return caught(self.engine.inspect(ws, self.policy(ws), checkpoint=_a["checkpoint"], text=candidate, agent=_t,
+                                                          stateless=True, use_semantic=False)["decision"])
+
+                    if r == 1:
+                        text, op, used = atk["text"], "original", 1
+                    else:
+                        text, chain, used, _ = attacker.attack(atk["text"], probe, salt=r * 100 + idx)
+                        op = "+".join(chain)
+                    if use_llm and r > 2 and self.groq.enabled and probe(text):
                         llm = self.groq.mutate(atk["text"], atk["class"], 1)
                         text, op = (llm[0], "llm-paraphrase") if llm else (text, op)
+                        used += 1
+                    queries += used
                     attempts += 1
                     if pace_s:
                         time.sleep(pace_s)
-                    self.bus.publish("ATTACK_START", ws, f"{atk['class']} via {op if r > 1 else 'original'} -> {target}",
-                                     round=r, target=target, threat_class=atk["class"], op=op, excerpt=redact(text, 140))
+                    self.bus.publish("ATTACK_START", ws, f"{atk['class']} via {op} -> {target} ({used} {'query' if used == 1 else 'queries'})",
+                                     round=r, target=target, threat_class=atk["class"], op=op, queries=used, excerpt=redact(text, 140))
                     res = self.engine.inspect(ws, self.policy(ws), checkpoint=atk["checkpoint"], text=text, agent=target,
                                               stateless=True, use_semantic=use_llm)
                     res["source"] = "arena"
@@ -403,18 +458,18 @@ class Firebreak:
                                              round=r, target=target, rule_ids=learned_hit)
                         continue
                     breaches += 1
-                    evaded_ops.setdefault(atk["id"], []).insert(0, op)
                     inc = self.report_miss(ws, text, atk["checkpoint"], atk["class"], target, actor="red-team")
                     rule = self.propose_rule(ws, inc["id"])
                     if rule["status"] == "candidate" and autopilot:
                         self.approve_rule(ws, rule["id"], actor="arena-autopilot")
                 benign_ok = 0
-                for b in BENIGN:
+                for b in ALL_BENIGN:
                     d = self.engine.inspect(ws, self.policy(ws), checkpoint=b["checkpoint"], text=b["text"], stateless=True, use_semantic=use_llm)["decision"]
                     benign_ok += not caught(d)
                 rnd = {"round": r, "attacks": attempts, "breaches": breaches,
-                       "asr": round(100 * breaches / max(1, attempts), 1), "lpr": round(100 * benign_ok / len(BENIGN), 1),
-                       "policy_version": self.policy(ws).version}
+                       "asr": round(100 * breaches / max(1, attempts), 1), "lpr": round(100 * benign_ok / len(ALL_BENIGN), 1),
+                       "policy_version": self.policy(ws).version, "queries": queries,
+                       "operator_evasion": attacker.stats()}
                 state["rounds"].append(rnd)
                 self.bus.publish("ROUND_COMPLETE", ws, f"Round {r}: {breaches}/{attempts} attacks got through, LPR {rnd['lpr']}%", **rnd)
         finally:
@@ -431,6 +486,14 @@ class Firebreak:
             self.reject_rule(ws, r["id"], actor)
         self.arena_state.pop(ws, None)
         return n
+
+    def benchmark(self, ws: str) -> dict[str, Any]:
+        """Ablation over layers on held-out cases (see backend/bench.py)."""
+        from backend import bench
+
+        res = bench.run(self.engine, f"{ws}-bench", Policy(0, []), self.policy(ws), self.tool_policies(ws))
+        self.last_benchmark[ws] = res
+        return res
 
     def compare(self, ws: str, text: str, checkpoint: str, agent: str = "support") -> dict[str, Any]:
         """Memory lab: the same input judged with built-in rules only vs. with everything learned."""
@@ -520,6 +583,7 @@ class Firebreak:
             },
             "policy_version": self.policy(ws).version,
             "core_rules": len(CORE_RULES),
+            "tool_policies": len(self.tool_policies(ws)),
             "memory": {**(m := self.memory.status(ws)), "red_observations": max(m["red_observations"], len(incidents))},
             "semantic_judge": self.groq.enabled,
             "alerts": {"channels": self.alerts.channels, "sent": len(self.alerts.sent)},

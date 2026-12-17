@@ -1,4 +1,4 @@
-import type { Checkpoint, EventRow, GuardResult, Incident, LabCase, SystemStats, Overview, Regression, Rule, Round, LiveEvent } from './types';
+import type { Benchmark, ToolPolicy, Checkpoint, EventRow, GuardResult, Incident, LabCase, SystemStats, Overview, Regression, Rule, Round, LiveEvent } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -41,7 +41,7 @@ export const api = {
     }>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   regression: () => call<Regression>('/api/regression'),
   arena: () => call<{ running: boolean; rounds: Round[] }>('/api/arena'),
-  tryIt: (body: { checkpoint: Checkpoint; text: string; agent: string; session_id?: string }) => post<GuardResult>('/api/try', body),
+  tryIt: (body: { checkpoint: Checkpoint; text: string; agent: string; session_id?: string; tool?: { name: string; args: Record<string, unknown> }; private?: boolean; trusted_source?: boolean }) => post<GuardResult>('/api/try', body),
   report: (body: { text: string; checkpoint: Checkpoint; threat_class: string; agent: string }) =>
     post<{ incident: Incident; proposed_rule: Rule }>('/api/report', body),
   learn: (incidentId: string) => post<Rule>(`/api/incidents/${incidentId}/learn`),
@@ -51,6 +51,11 @@ export const api = {
   compare: (body: { text: string; checkpoint: Checkpoint; agent?: string }) => post<{ memory_off: GuardResult; memory_on: GuardResult }>('/api/compare', body),
   lab: () => call<LabCase[]>('/api/lab'),
   system: () => call<SystemStats>('/api/system'),
+  toolPolicies: () => call<ToolPolicy[]>('/api/tool-policies'),
+  putToolPolicy: (p: ToolPolicy) => call<ToolPolicy>(`/api/tool-policies/${encodeURIComponent(p.tool)}`, { method: 'PUT', body: JSON.stringify(p) }),
+  benchmark: () => call<Benchmark | null>('/api/benchmark'),
+  runBenchmark: () => post<Benchmark>('/api/benchmark'),
+  plan: (session_id: string, task: string, tools: string[]) => post('/api/plan', { session_id, task, tools }),
   activity: (hours: number) => call<{ ts: number; checks: number; caught: number; exercise: number }[]>(`/api/activity?hours=${hours}`),
   audit: () => call<{ id: number; ts: number; actor: string; action: string; detail: Record<string, unknown> }[]>('/api/audit'),
   events: (limit = 300) => call<EventRow[]>(`/api/events?limit=${limit}`),

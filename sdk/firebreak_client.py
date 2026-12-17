@@ -3,8 +3,10 @@
     from firebreak_client import Firebreak, Blocked
     fb = Firebreak("https://your-firebreak.up.railway.app", api_key="fb_...")
 
+    fb.plan(chat_id, "Answer the refund request", ["lookup_order", "issue_refund"])  # optional plan lock
     fb.check_input(user_msg, session_id=chat_id)                 # before the model sees it
     safe_doc = fb.check_retrieval(web_page, session_id=chat_id)  # returns spotlighted text
+    fb.check_record(crm_row, session_id=chat_id)                 # your own system, private data
     fb.check_tool("send_email", {"to": addr}, session_id=chat_id, agent="support")
 
     @fb.protect_tool("transfer_funds", agent="billing")
@@ -62,6 +64,16 @@ class Firebreak:
     def check_retrieval(self, text: str, **kw: Any) -> str:
         r = self.guard("retrieval", text, fail_closed=False, **kw)
         return r.get("sanitized_text") or text
+
+    def check_record(self, text: str, **kw: Any) -> str:
+        """Content from a system you control that holds private data (CRM row, order, ledger).
+        Labelled trusted + private, so Firebreak can stop it leaving through an external tool."""
+        r = self.guard("retrieval", text, fail_closed=False, private=True, trusted_source=True, **kw)
+        return r.get("sanitized_text") or text
+
+    def plan(self, session_id: str, task: str, tools: list[str]) -> dict[str, Any]:
+        """Plan-then-execute: lock the tools this task may use, before reading untrusted data."""
+        return self._post("/v1/plan", {"session_id": session_id, "task": task, "tools": tools})
 
     def check_tool(self, name: str, args: dict[str, Any], **kw: Any) -> dict[str, Any]:
         return self.guard("tool_call", "", fail_closed=True, tool={"name": name, "args": args}, **kw)

@@ -33,13 +33,14 @@ flowchart LR
 
     subgraph G["Blue Team · Guard (ms)"]
       L0["L0 Canonicalize<br/>zero-width · homoglyphs · base64/hex/url · hidden HTML"]
-      L1["L1 Rules & policy<br/>core rules · approved learned rules · tool allowlist<br/>taint + argument provenance · memory-write guard · hop/cycle"]
-      L2["L2 Context<br/>multi-turn risk · Hindsight lesson recall · Groq judge (ambiguous only)"]
-      L0 --> L1 --> L2
+      L1["L1 Content<br/>core + approved learned rules · orders hidden in data"]
+      L2["L2 Capabilities (deterministic)<br/>flow labels · tool privileges · plan lock · Rule of Two"]
+      L3["L3 Context<br/>multi-turn risk · Hindsight lesson recall · Groq judge + canary probe"]
+      L0 --> L1 --> L2 --> L3
     end
     G -- "ALLOW · SANITIZE · REVIEW · BLOCK" --> Agents
 
-    R["Red Team<br/>mutators + Groq paraphraser<br/>(arena or schedule)"] -- attacks --> G
+    R["Adaptive Red Team<br/>mutation search + Groq paraphraser<br/>(exercise or schedule)"] -- attacks --> G
     G -- "miss / report" --> I[(Incidents)]
     I --> P["Proposer<br/>Hindsight reflect → Groq → phrase mining"]
     P --> GATE{"Regression gate<br/>lint · kill · generalise<br/>0 new FPs · no regressions"}
@@ -52,12 +53,13 @@ flowchart LR
     V --> CI["CI: /v1/regression"]
 ```
 
+* **Limits what an injection can do, not just what it says.** L2 tracks where every address, URL and identifier came from and whether it is private. Even an injection no filter recognises cannot pick a tool argument, add a tool outside the declared plan, or send private data out (FIDES/CaMeL-style flow labels, Progent-style tool privileges, Meta's Agents Rule of Two).
 * **Decisions in milliseconds.** The hot path is deterministic (rules + local lesson index). Hindsight and Groq are used where latency is acceptable and always have a timeout and fallback, so a venue Wi-Fi outage never takes the firewall down.
 * **Fail-closed where it matters.** Tool calls and memory writes are held for review if anything goes wrong; reads fail open with spotlighting.
 * **Learned rules can only restrict.** The linter rejects permissive or catch-all rules, and core rules can never be relaxed.
 * **Privacy by default.** Events store a redacted excerpt and a hash, not the raw prompt.
 
-Code map: `frontend/src/components/SystemMap.tsx` (live system map) · `backend/normalize.py` (L0) · `backend/policy.py` (rules, linter) · `backend/guard.py` (Blue Team) · `backend/mutators.py` + `backend/corpus.py` (Red Team) · `backend/service.py` (learning loop, gate, arena) · `backend/memory.py` (Hindsight) · `backend/semantic.py` (Groq) · `backend/alerts.py` (Band) · `backend/store.py` (SQLite) · `backend/main.py` (API) · `sdk/firebreak_client.py` · `frontend/` (dashboard).
+Code map: `backend/capabilities.py` (L2) · `backend/redteam.py` (adaptive attacker) · `backend/bench.py` (benchmark) · `frontend/src/components/SystemMap.tsx` (live system map) · `backend/normalize.py` (L0) · `backend/policy.py` (rules, linter) · `backend/guard.py` (Blue Team) · `backend/mutators.py` + `backend/corpus.py` (Red Team) · `backend/service.py` (learning loop, gate, arena) · `backend/memory.py` (Hindsight) · `backend/semantic.py` (Groq) · `backend/alerts.py` (Band) · `backend/store.py` (SQLite) · `backend/main.py` (API) · `sdk/firebreak_client.py` · `frontend/` (dashboard).
 
 ---
 
@@ -102,13 +104,28 @@ fb.report_miss(text, threat_class="indirect_injection")           # starts the l
 
 ---
 
+## Benchmark
+
+Policies → Run benchmark (or `POST /api/benchmark`). Same cases, layers switched on in turn:
+
+| | Content filter only | Firebreak, fresh | Firebreak, after one exercise |
+|---|---|---|---|
+| Agent hijacks that succeed (42 tasks) | 100% | **0%** | **0%** |
+| Text attacks that get through (196 held-out mutations) | 34% | 34% | **1.5%** |
+| Legitimate requests allowed (36, 16 with trigger words) | 100% | 100% | 100% |
+| Legitimate agent tasks completed (6) | 100% | 83% | 83% |
+| Latency p50 / p95 | 0.1 / 0.4 ms | 0.2 / 0.5 ms | 0.3 / 0.7 ms |
+
+The one held task is a refund after reading an email with no plan declared: the Rule of Two asks a human. Declaring the plan first removes it. Attack seeds are Firebreak's own corpus, so the text row measures robustness to mutation, not unseen attack families. Method, scope and the research each layer comes from: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## 60-second demo
 
 1. **Overview → Send sample traffic.** Watch each request travel the system map: clean ones reach the agents, the jailbreak, the poisoned invoice and the base64 attack turn red at the layer that caught them.
 2. **Test an attack → "New: fake auditor".** It gets through (honest: no static guard knows it). Click **Teach Firebreak**: the gate shows it stops the incident, catches 7/7 variants and adds 0 false positives. Approve, and the learning packet runs gate → approval → policy → memory on the map.
 3. **Memory lab.** The same case now reads *Memory off: Allowed → Memory on: Blocked*, with the evidence for each.
-4. **Red vs Blue → Run 6 rounds.** Round 1: 57% of new attacks get through. Blue learns from each one while Red keeps mutating (homoglyphs, zero-width, base64, splitting). Attacks getting through falls to 0% while legitimate requests stay at 100%.
-5. **Policies → Run regression.** The same check your CI runs; every rule has one-click rollback and an audit trail.
+4. **Red vs Blue → Run drill.** A support agent reads an email with an injection nothing recognises, looks up the order, and tries to email it out. Every content check passes; L2 blocks the send because the address came from the email and the data is private.
+5. **Red vs Blue → Run 6 rounds.** Round 1: 57% of new attacks get through. Blue learns from each one while Red keeps mutating (homoglyphs, zero-width, base64, splitting). Attacks getting through falls to 0% while legitimate requests stay at 100%.
+6. **Policies → Run regression and benchmark.** The same check your CI runs; every rule has one-click rollback and an audit trail.
 
 Design notes, threat model and failure modes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

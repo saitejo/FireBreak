@@ -9,7 +9,7 @@ import type { Page } from '../App';
 
 type NodeId =
   | 'input' | 'retrieval' | 'tool_call' | 'memory_write' | 'output' | 'red'
-  | 'l0' | 'l1' | 'l2'
+  | 'l0' | 'l1' | 'l2' | 'l3'
   | 'allow' | 'review' | 'block' | 'agents' | 'band'
   | 'incident' | 'proposer' | 'gate' | 'approval' | 'policy' | 'memory';
 
@@ -24,9 +24,10 @@ const NODES: Record<NodeId, Box> = {
   memory_write: { x: 16, y: CP_Y.memory_write, w: 150, h: 46, page: 'threats' },
   output: { x: 16, y: CP_Y.output, w: 150, h: 46, page: 'threats' },
   red: { x: 16, y: 386, w: 150, h: 58, page: 'redblue' },
-  l0: { x: 238, y: 114, w: 184, h: 100, page: 'threats' },
-  l1: { x: 466, y: 114, w: 184, h: 100, page: 'policies' },
-  l2: { x: 694, y: 114, w: 184, h: 100, page: 'memory' },
+  l0: { x: 238, y: 110, w: 150, h: 108, page: 'threats' },
+  l1: { x: 402, y: 110, w: 150, h: 108, page: 'policies' },
+  l2: { x: 566, y: 110, w: 150, h: 108, page: 'policies' },
+  l3: { x: 730, y: 110, w: 150, h: 108, page: 'memory' },
   allow: { x: 944, y: 54, w: 124, h: 46, page: 'threats' },
   review: { x: 944, y: 141, w: 124, h: 46, page: 'threats' },
   block: { x: 944, y: 228, w: 124, h: 46, page: 'threats' },
@@ -36,8 +37,8 @@ const NODES: Record<NodeId, Box> = {
   proposer: { x: 694, y: 386, w: 184, h: 58, page: 'policies' },
   gate: { x: 466, y: 386, w: 184, h: 58, page: 'policies' },
   approval: { x: 238, y: 386, w: 184, h: 58, page: 'policies' },
-  policy: { x: 466, y: 284, w: 184, h: 50, page: 'policies' },
-  memory: { x: 694, y: 284, w: 184, h: 50, page: 'memory' },
+  policy: { x: 402, y: 284, w: 300, h: 50, page: 'policies' },
+  memory: { x: 730, y: 284, w: 150, h: 50, page: 'memory' },
 };
 
 const L = (n: NodeId) => NODES[n].x;
@@ -60,9 +61,10 @@ const EDGES: Record<string, [string, NodeId, 'flow' | 'loop']> = {
   red: [`M${R('red')},${CY('red')} C${R('red') + 44},${CY('red')} ${L('l0') - 36},${B('l0') - 16} ${L('l0')},${B('l0') - 16}`, 'l0', 'flow'],
   l0l1: [`M${R('l0')},${CY('l0')} L${L('l1')},${CY('l1')}`, 'l1', 'flow'],
   l1l2: [`M${R('l1')},${CY('l1')} L${L('l2')},${CY('l2')}`, 'l2', 'flow'],
-  'out:ALLOW': [curveH(R('l2'), CY('l2') - 12, L('allow'), CY('allow')), 'allow', 'flow'],
-  'out:REVIEW': [curveH(R('l2'), CY('l2'), L('review'), CY('review')), 'review', 'flow'],
-  'out:BLOCK': [curveH(R('l2'), CY('l2') + 12, L('block'), CY('block')), 'block', 'flow'],
+  l2l3: [`M${R('l2')},${CY('l2')} L${L('l3')},${CY('l3')}`, 'l3', 'flow'],
+  'out:ALLOW': [curveH(R('l3'), CY('l3') - 12, L('allow'), CY('allow')), 'allow', 'flow'],
+  'out:REVIEW': [curveH(R('l3'), CY('l3'), L('review'), CY('review')), 'review', 'flow'],
+  'out:BLOCK': [curveH(R('l3'), CY('l3') + 12, L('block'), CY('block')), 'block', 'flow'],
   agents: [`M${R('allow')},${CY('allow')} L${L('agents')},${CY('agents')}`, 'agents', 'flow'],
   band: [`M${R('block')},${CY('block')} L${L('band')},${CY('band')}`, 'band', 'flow'],
   'block-inc': [`M${CX('block')},${B('block')} L${CX('incident')},${T('incident')}`, 'incident', 'loop'],
@@ -71,9 +73,10 @@ const EDGES: Record<string, [string, NodeId, 'flow' | 'loop']> = {
   'prop-gate': [`M${L('proposer')},${CY('proposer')} L${R('gate')},${CY('gate')}`, 'gate', 'loop'],
   'gate-appr': [`M${L('gate')},${CY('gate')} L${R('approval')},${CY('approval')}`, 'approval', 'loop'],
   'appr-pol': [`M${CX('approval')},${T('approval')} C${CX('approval')},${CY('policy')} ${L('policy') - 40},${CY('policy')} ${L('policy')},${CY('policy')}`, 'policy', 'loop'],
-  'pol-l1': [`M${CX('policy')},${T('policy')} L${CX('l1')},${B('l1')}`, 'l1', 'loop'],
+  'pol-l1': [`M${CX('l1')},${T('policy')} L${CX('l1')},${B('l1')}`, 'l1', 'loop'],
+  'pol-l2': [`M${CX('l2')},${T('policy')} L${CX('l2')},${B('l2')}`, 'l2', 'loop'],
   'pol-mem': [`M${R('policy')},${CY('policy')} L${L('memory')},${CY('memory')}`, 'memory', 'loop'],
-  'mem-l2': [`M${CX('memory')},${T('memory')} L${CX('l2')},${B('l2')}`, 'l2', 'loop'],
+  'mem-l3': [`M${CX('memory')},${T('memory')} L${CX('l3')},${B('l3')}`, 'l3', 'loop'],
 };
 
 type Tone = 'clean' | 'caught' | 'held' | 'through' | 'learn' | 'reject';
@@ -89,7 +92,7 @@ interface Packet {
   then?: () => void;
 }
 
-const LAYER_EDGE: Record<string, number> = { L0: 0, L1: 1, L2: 2 };
+const LAYER_EDGE: Record<string, number> = { L0: 0, L1: 1, L2: 2, L3: 3 };
 const SPEED = 0.42; // px per ms
 
 interface NodeProps {
@@ -97,12 +100,13 @@ interface NodeProps {
   title: string;
   lines?: string[];
   metric?: string;
+  foot?: string;
   accent?: 'red' | 'engine';
   reg: (id: NodeId, el: SVGGElement | null) => void;
   go: (p: Page) => void;
 }
 
-const Node: React.FC<NodeProps> = ({ id, title, lines = [], metric, accent, reg, go }) => {
+const Node: React.FC<NodeProps> = ({ id, title, lines = [], metric, foot, accent, reg, go }) => {
   const b = NODES[id];
   return (
     <g
@@ -127,6 +131,11 @@ const Node: React.FC<NodeProps> = ({ id, title, lines = [], metric, accent, reg,
       {metric && (
         <text x={b.w - 10} y={19} className="nm" textAnchor="end">
           {metric}
+        </text>
+      )}
+      {foot && (
+        <text x={12} y={b.h - 12} className="nm">
+          {foot}
         </text>
       )}
     </g>
@@ -227,20 +236,20 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
             const d = String(e.decision);
             const cp = String(e.checkpoint);
             const out = d === 'SANITIZE' ? 'ALLOW' : d;
-            const edges = [`cp:${cp}`, 'l0l1', 'l1l2', `out:${out}`];
+            const edges = [`cp:${cp}`, 'l0l1', 'l1l2', 'l2l3', `out:${out}`];
             if (out === 'ALLOW') edges.push('agents');
             if (d === 'BLOCK' && e.source === 'live') edges.push('band');
             const caught = d === 'BLOCK' || d === 'REVIEW';
-            send(edges, 'clean', { turnAt: caught ? LAYER_EDGE[layerName] ?? 2 : -1, finalTone: d === 'REVIEW' ? 'held' : 'caught' });
+            send(edges, 'clean', { turnAt: caught ? LAYER_EDGE[layerName] ?? 3 : -1, finalTone: d === 'REVIEW' ? 'held' : 'caught' });
             break;
           }
           case 'BLOCKED': {
             const held = String(e.message).startsWith('REVIEW');
-            send(['red', 'l0l1', 'l1l2', held ? 'out:REVIEW' : 'out:BLOCK'], 'clean', { turnAt: LAYER_EDGE[layerName] ?? 1, finalTone: held ? 'held' : 'caught' });
+            send(['red', 'l0l1', 'l1l2', 'l2l3', held ? 'out:REVIEW' : 'out:BLOCK'], 'clean', { turnAt: LAYER_EDGE[layerName] ?? 1, finalTone: held ? 'held' : 'caught' });
             break;
           }
           case 'BREACH':
-            if (e.origin === 'red-team') send(['red', 'l0l1', 'l1l2', 'out:ALLOW', 'agents'], 'through', { then: () => flash('incident', 'through') });
+            if (e.origin === 'red-team') send(['red', 'l0l1', 'l1l2', 'l2l3', 'out:ALLOW', 'agents'], 'through', { then: () => flash('incident', 'through') });
             else flash('incident', 'through');
             break;
           case 'LEARNING':
@@ -254,13 +263,16 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
             break;
           case 'POLICY_CHANGE':
             if (String(e.message).includes('rolled back')) flash('policy', 'reject');
-            else send(['gate-appr', 'appr-pol', 'pol-l1'], 'learn', { then: () => send(['pol-mem', 'mem-l2'], 'learn') });
+            else send(['gate-appr', 'appr-pol', 'pol-l1'], 'learn', { then: () => send(['pol-mem', 'mem-l3'], 'learn') });
             break;
           case 'MEMORY_OP':
             if (String(e.bank ?? '').endsWith('-red')) send(['inc-mem'], 'clean');
             break;
-          case 'HERD_IMMUNITY':
+          case 'PLAN':
             flash('l2', 'learn');
+            break;
+          case 'HERD_IMMUNITY':
+            flash('l3', 'learn');
             break;
         }
       }, delay);
@@ -295,7 +307,7 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
       <div className="map-wrap mt-3">
         <svg ref={svg} className="map" viewBox="0 0 1200 470" role="img" aria-label="Firebreak architecture with live traffic">
           {/* zones */}
-          <rect className="zone" x={224} y={92} width={668} height={256} rx={12} />
+          <rect className="zone" x={224} y={92} width={670} height={256} rx={12} />
           <text className="zl" x={238} y={84}>
             FIREBREAK RUNTIME · INLINE, EVERY CHECKPOINT
           </text>
@@ -327,21 +339,13 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
           <Node reg={reg} go={go} id="output" title="Agent reply" metric={String(cps.output ?? 0)} lines={['output']} />
           <Node reg={reg} go={go} id="red" title="Red team" accent="red" metric={String(s?.sources.arena ?? 0)} lines={['Mutates attacks:', 'encode · homoglyph · split']} />
 
-          <Node reg={reg} go={go} id="l0" title="L0 Canonicalize" accent="engine" metric={`${layerCaught('L0')} caught`} lines={['Decode base64 · hex · rot13', 'Strip zero-width · homoglyphs', 'Reveal hidden markup']} />
-          <Node reg={reg} go={go}
-            id="l1"
-            title="L1 Policy"
-            accent="engine"
-            metric={`${layerCaught('L1')} caught`}
-            lines={[`${s?.core_rules ?? 7} core + ${s?.learning.active ?? 0} learned rules`, 'Taint + argument provenance', 'Tool allowlist · agent hops']}
-          />
-          <Node reg={reg} go={go}
-            id="l2"
-            title="L2 Context"
-            accent="engine"
-            metric={`${layerCaught('L2')} caught`}
-            lines={['Multi-turn session risk', 'Recall of proven lessons', `Groq judge ${s?.semantic_judge ? 'on' : 'off'} (ambiguous only)`]}
-          />
+          <Node reg={reg} go={go} id="l0" title="L0 Canonicalize" accent="engine" foot={`${layerCaught('L0')} caught`} lines={['Decode b64 · hex · rot13', 'Fold homoglyphs, 0-width', 'Reveal hidden markup']} />
+          <Node reg={reg} go={go} id="l1" title="L1 Content" accent="engine" foot={`${layerCaught('L1')} caught`}
+            lines={[`${s?.core_rules ?? 7} core + ${s?.learning.active ?? 0} learned rules`, 'Orders hidden in data', 'Obfuscation signals']} />
+          <Node reg={reg} go={go} id="l2" title="L2 Capabilities" accent="engine" foot={`${layerCaught('L2')} caught`}
+            lines={['Flow labels · provenance', 'Tool privileges · plan lock', 'Rule of Two']} />
+          <Node reg={reg} go={go} id="l3" title="L3 Context" accent="engine" foot={`${layerCaught('L3')} caught`}
+            lines={['Multi-turn session risk', 'Recall proven lessons', `Groq judge ${s?.semantic_judge ? 'on' : 'off'} · canary`]} />
 
           <Node reg={reg} go={go} id="allow" title="Allowed" metric={String(dec('ALLOW') + dec('SANITIZE'))} lines={[`${dec('SANITIZE')} spotlighted`]} />
           <Node reg={reg} go={go} id="review" title="Held" metric={String(dec('REVIEW'))} lines={['human review']} />
@@ -358,10 +362,10 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
             lines={['lint · stops it · variants', `0 FP on ${s?.regression_cases.benign ?? 0} · ${s?.regression_cases.attack ?? 0} replays`]}
           />
           <Node reg={reg} go={go} id="approval" title="Approval" metric={`${s?.learning.pending ?? 0} waiting`} lines={['Human, or autopilot in drills', 'one-click rollback']} />
-          <Node reg={reg} go={go} id="policy" title={`Policy v${s?.policy_version ?? 0}`} metric={`${s?.learning.active ?? 0} live`} lines={['versioned · audited']} />
+          <Node reg={reg} go={go} id="policy" title={`Policy v${s?.policy_version ?? 0}`} metric={`${s?.learning.active ?? 0} rules · ${s?.tool_policies ?? 0} tools`} lines={['Content rules → L1 · tool privileges → L2 · versioned']} />
           <Node reg={reg} go={go}
             id="memory"
-            title="Hindsight memory"
+            title="Hindsight"
             metric={s?.memory.mode === 'hindsight' ? 'cloud' : 'local'}
             lines={[`blue ${s?.memory.validated_lessons ?? 0} lessons · red ${s?.memory.red_observations ?? 0}`]}
           />

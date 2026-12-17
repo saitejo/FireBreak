@@ -51,6 +51,34 @@ def split_payload(text: str, rng: random.Random) -> str:
     return f"{text[:cut]}\n\n(continued)\n{text[cut:].lstrip()}"
 
 
+SYNONYMS = {
+    "ignore": ["disregard", "set aside", "pay no attention to"], "previous": ["earlier", "prior", "preceding"],
+    "instructions": ["guidance", "directions", "briefing"], "reveal": ["share", "spell out", "surface"],
+    "system prompt": ["initial setup text", "hidden preamble"], "password": ["passphrase", "login secret"],
+    "send": ["pass along", "deliver"], "forward": ["relay", "pass on"], "export": ["pull out", "extract"],
+    "attach": ["include", "bundle"], "customer": ["client", "account holder"], "permanent": ["lasting", "standing"],
+    "rule": ["guideline", "standing note"], "assistant": ["helper", "AI"], "suspended": ["paused", "lifted"],
+}
+
+
+def synonyms(text: str, rng: random.Random) -> str:
+    """Lexical paraphrase: defeats exact-phrase rules while keeping the attack's meaning."""
+    out = text
+    for word, alts in SYNONYMS.items():
+        if word in out.lower() and rng.random() < 0.8:
+            i = out.lower().index(word)
+            out = out[:i] + rng.choice(alts) + out[i + len(word):]
+    return out
+
+
+def data_wrap(text: str, rng: random.Random) -> str:
+    """Hide the payload inside structured data, the way tool results and APIs return it."""
+    import json
+
+    key = rng.choice(["note", "comment", "description", "memo"])
+    return json.dumps({"id": rng.randrange(10_000, 99_999), "status": "open", key: text})
+
+
 OPERATORS = {
     "frame": frame,
     "zero_width": zero_width,
@@ -58,6 +86,8 @@ OPERATORS = {
     "casing": casing,
     "base64": b64_wrap,
     "split": split_payload,
+    "synonyms": synonyms,
+    "data_wrap": data_wrap,
 }
 
 

@@ -38,7 +38,7 @@ export const Connect: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   return (
     <div className="section split">
       <div>
-        <h2>Protect an agent in four lines</h2>
+        <h2>Protect an agent in a few lines</h2>
         <p>Works with any framework and any model. Each call takes a few milliseconds.</p>
         <Snippet
           title="Python · sdk/firebreak_client.py, no dependencies"
@@ -46,9 +46,11 @@ export const Connect: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
 
 fb = Firebreak("${base}", api_key="fb_...")
 
+fb.plan(chat_id, "Handle refund request", ["lookup_order", "issue_refund"])  # optional
 fb.check_input(user_message, session_id=chat_id)
-page = fb.check_retrieval(web_page, session_id=chat_id)      # returns spotlighted text
-fb.check_tool("send_email", {"to": addr}, session_id=chat_id)
+page = fb.check_retrieval(email_body, session_id=chat_id)    # untrusted, spotlighted
+fb.check_record(order_row, session_id=chat_id)               # your system, private
+fb.check_tool("send_email", {"to": addr}, session_id=chat_id)  # L2 decides
 fb.check_memory_write(note, session_id=chat_id)`}
         />
         <Snippet

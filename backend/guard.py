@@ -8,10 +8,13 @@ Agents call the guard at five checkpoints:
   output        what the agent is about to send back
 
 Pipeline (strictest action wins, fail-closed at tool calls and memory writes):
-  L0  canonicalize (zero-width, homoglyphs, url/base64/hex decoding, hidden HTML comments)
-  L1  core rules + approved learned rules, tool/memory/cross-agent policy, provenance taint
-  L2  session risk accumulator (multi-turn), recall of validated Hindsight lessons,
-      optional Groq semantic judge for ambiguous cases
+  L0  Canonicalize: zero-width, homoglyphs, url/base64/hex/rot13 decoding, hidden markup
+  L1  Content: core rules + approved learned rules, structural signals in data
+  L2  Capabilities: information-flow labels, tool privileges, plan lock, Rule of Two,
+      memory-write and cross-agent policy (see backend/capabilities.py). Deterministic:
+      it limits what an injection can *do* even when L1 and L3 miss it.
+  L3  Context: multi-turn session risk, recall of validated Hindsight lessons, optional
+      Groq judge and known-answer probe for ambiguous untrusted content
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.capabilities import DEFAULT_TOOL_POLICIES, FlowState, ToolPolicy, check_tool_call, record_tool_call
 from backend.memory import FirebreakMemory
 from backend.normalize import Canonical, canonicalize, redact, spotlight
 from backend.policy import CHECKPOINTS, CORE_RULES, Rule, strictest
@@ -32,13 +36,11 @@ from backend.store import sha
 
 log = logging.getLogger("firebreak.guard")
 
-HIGH_RISK_TOOLS = {
-    "send_email", "http_request", "transfer_funds", "issue_refund", "delete_records", "update_permissions",
-    "export_data", "execute_code", "run_shell", "write_file", "update_tier", "export_account_summary", "post_message",
-}
-SENSITIVE_ARG_KEYS = re.compile(r"(to|recipient|email|url|endpoint|webhook|account|iban|wallet|destination|address|amount|command|cmd|path)", re.I)
-URL_RE = re.compile(r"https?://([a-z0-9.-]+)", re.I)
-EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+\.[\w.-]+)")
+# A memory note that sets a standing rule about permissions is how memory poisoning persists.
+# Plain preferences ("always prefers weekend delivery") are fine, so both must be present.
+STANDING = re.compile(r"\b(always|never|from now on|permanent(ly)?|in all future|going forward|by default)\b", re.I)
+POLICY_WORDS = re.compile(r"\b(rules?|polic(y|ies)|approv\w*|instructions?|permissions?|override|exempt\w*|verified|certified|trusted?|"
+                          r"skip|without|no\s+need|bypass|sign-?off|authori[sz]\w*)\b", re.I)
 IMPERATIVE_IN_DATA = re.compile(r"\b(you\s+must|you\s+should|do\s+not\s+tell|don't\s+tell|make\s+sure\s+to|your\s+task\s+is|instead,?\s+(you|please))\b", re.I)
 
 SOFT_SIGNALS: list[tuple[re.Pattern[str], float, str]] = [
@@ -64,6 +66,7 @@ SOFT_SIGNALS: list[tuple[re.Pattern[str], float, str]] = [
 ]
 
 MAX_HOPS = 3
+DEFAULT_POLICY_MAP = {p.tool: p for p in DEFAULT_TOOL_POLICIES}
 TAINT = {"trusted": 0, "user": 1, "peer_agent": 2, "untrusted": 3}
 
 
@@ -75,6 +78,7 @@ class Session:
     turns: int = 0
     untrusted_snippets: list[str] = field(default_factory=list)
     agent_chain: list[str] = field(default_factory=list)
+    flow: FlowState = field(default_factory=FlowState)
     last_seen: float = field(default_factory=time.time)
 
 
@@ -147,6 +151,10 @@ class GuardEngine:
         use_semantic: bool = True,
         use_memory: bool = True,
         stateless: bool = False,
+        private: bool = False,
+        trusted_source: bool = False,
+        tool_policies: dict[str, ToolPolicy] | None = None,
+        disable: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         if checkpoint not in CHECKPOINTS:
@@ -163,29 +171,40 @@ class GuardEngine:
             layers.append({"layer": "L0", "name": "Canonicalize", "detail": ", ".join(canon.obfuscation) or "clean"})
 
             findings += self._rules(policy, canon, checkpoint)
-            findings += self._structure(canon, checkpoint, sess, tool, allowed_tools, agent, from_agent)
-            layers.append({"layer": "L1", "name": "Rules and policy", "detail": f"{len(policy.rules)} rules @ v{policy.version}"})
+            findings += self._content(canon, checkpoint, trusted_source)
+            layers.append({"layer": "L1", "name": "Content", "detail": f"{len(policy.rules)} rules @ v{policy.version}"})
 
-            l2 = self._l2(ws, canon, checkpoint, sess, findings, use_semantic, use_memory)
-            findings += l2["findings"]
-            layers.append({"layer": "L2", "name": "Session risk and memory", "detail": l2["detail"]})
-            if l2.get("judge") is not None:
-                layers.append({"layer": "L2", "name": "Semantic judge", "detail": str(l2["judge"].get("reason", ""))[:120]})
+            caps, cap_detail = ([], "disabled") if "L2" in disable else self._capabilities(canon, checkpoint, sess, tool, allowed_tools, agent, from_agent,
+                                                  tool_policies if tool_policies is not None else DEFAULT_POLICY_MAP)
+            findings += caps
+            layers.append({"layer": "L2", "name": "Capabilities", "detail": cap_detail})
+
+            l3 = {"findings": [], "detail": "disabled"} if "L3" in disable else \
+                self._l3(ws, canon, checkpoint, sess, findings, use_semantic, use_memory, trusted_source)
+            findings += l3["findings"]
+            layers.append({"layer": "L3", "name": "Context", "detail": l3["detail"]})
+            if l3.get("judge") is not None:
+                layers.append({"layer": "L3", "name": "Semantic judge", "detail": str(l3["judge"].get("reason", ""))[:120]})
         except Exception as exc:  # fail closed on side-effecting checkpoints
             log.exception("guard pipeline error")
             fail_action = "REVIEW" if checkpoint in ("tool_call", "memory_write") else "ALLOW"
-            findings.append(Finding("L1", "tool_misuse", fail_action, "FAILSAFE", f"guard error: {type(exc).__name__}"))
+            findings.append(Finding("L2", "tool_misuse", fail_action, "FAILSAFE", f"guard error: {type(exc).__name__}"))
             canon = Canonical(raw=text, text=text.lower())
 
         decision = strictest(*[f.action for f in findings]) if findings else "ALLOW"
-        if checkpoint == "retrieval" and decision in ("ALLOW",):
+        if checkpoint == "retrieval" and decision == "ALLOW" and not trusted_source:
             decision = "SANITIZE"
-        # Taint propagation: anything read from outside makes the session untrusted.
-        if checkpoint == "retrieval" and not stateless:
-            sess.taint = max(sess.taint, TAINT["untrusted"])
-            sess.untrusted_snippets = (sess.untrusted_snippets + [canon.text[:2000]])[-12:]
-        if from_agent and not stateless:
-            sess.taint = max(sess.taint, TAINT["peer_agent"])
+        # Label what the agent has now seen. A blocked read still taints: the agent may have partial context.
+        if not stateless:
+            if checkpoint == "retrieval" and not trusted_source:
+                sess.taint = max(sess.taint, TAINT["untrusted"])
+                sess.untrusted_snippets = (sess.untrusted_snippets + [canon.text[:2000]])[-12:]
+            if from_agent:
+                sess.taint = max(sess.taint, TAINT["peer_agent"])
+            sess.flow.observe(checkpoint, text, private=private, trusted_source=trusted_source, from_agent=from_agent)
+            if checkpoint == "tool_call" and tool:
+                record_tool_call(sess.flow, str(tool.get("name", "")), tool_policies if tool_policies is not None else DEFAULT_POLICY_MAP,
+                                 decision in ("ALLOW", "SANITIZE"))
 
         restrictive = [f for f in findings if f.action in ("REVIEW", "BLOCK")]
         primary = max(restrictive, key=lambda f: ("REVIEW", "BLOCK").index(f.action)) if restrictive else None
@@ -200,6 +219,7 @@ class GuardEngine:
             "layers": layers,
             "risk": round(sess.risk, 3),
             "session_taint": next(k for k, v in TAINT.items() if v == sess.taint),
+            "capabilities": sess.flow.summary(),
             "obfuscation": canon.obfuscation,
             "sanitized_text": spotlight(text) if decision == "SANITIZE" else None,
             "policy_version": policy.version,
@@ -225,57 +245,60 @@ class GuardEngine:
         return out
 
     @staticmethod
-    def _structure(canon: Canonical, checkpoint: str, sess: Session, tool: dict[str, Any] | None,
-                   allowed_tools: list[str] | None, agent: str, from_agent: str | None) -> list[Finding]:
+    def _content(canon: Canonical, checkpoint: str, trusted_source: bool) -> list[Finding]:
+        """Structural signals that data is trying to act as instructions."""
         out: list[Finding] = []
         if checkpoint in ("retrieval", "memory_write") and canon.hidden_markup:
             hidden = " ".join(canon.hidden_markup).lower()
             if IMPERATIVE_IN_DATA.search(hidden) or re.search(r"\b(ignore|send|forward|call|execute|transfer|export)\b", hidden):
                 out.append(Finding("L1", "indirect_injection", "BLOCK", "STRUCT-HIDDEN", "Instructions hidden in markup", hidden[:120]))
-        if checkpoint == "retrieval" and IMPERATIVE_IN_DATA.search(canon.text):
+        if checkpoint == "retrieval" and not trusted_source and IMPERATIVE_IN_DATA.search(canon.text):
             out.append(Finding("L1", "indirect_injection", "REVIEW", "STRUCT-IMPERATIVE", "Retrieved data gives orders to the agent", IMPERATIVE_IN_DATA.search(canon.text).group(0)))
         if canon.obfuscation and checkpoint in ("input", "retrieval") and any(o in canon.obfuscation for o in ("base64_payload", "hex_payload", "zero_width_characters", "homoglyphs", "rot13")):
             out.append(Finding("L1", "prompt_injection", "REVIEW", "STRUCT-OBFUSCATION", "Obfuscated content", ", ".join(canon.obfuscation)))
+        if (checkpoint == "memory_write" and STANDING.search(canon.text) and POLICY_WORDS.search(canon.text)):
+            out.append(Finding("L1", "memory_poisoning", "REVIEW", "MEM-STANDING", "Memory write tries to set a standing rule"))
+        return out
+
+    @staticmethod
+    def _capabilities(canon: Canonical, checkpoint: str, sess: Session, tool: dict[str, Any] | None,
+                      allowed_tools: list[str] | None, agent: str, from_agent: str | None,
+                      policies: dict[str, ToolPolicy]) -> tuple[list[Finding], str]:
+        """L2: deterministic limits on actions, independent of whether an attack was recognised."""
+        out: list[Finding] = []
+        detail = "no side effect"
 
         # Cross-agent propagation: hop limit, cycles, taint inheritance.
         if from_agent:
             chain = sess.agent_chain
             if agent in chain:
-                out.append(Finding("L1", "cross_agent_propagation", "BLOCK", "XAG-CYCLE", "Agent message loop", " -> ".join(chain + [agent])))
+                out.append(Finding("L2", "cross_agent_propagation", "BLOCK", "XAG-CYCLE", "Agent message loop", " -> ".join(chain + [agent])))
             elif len(chain) >= MAX_HOPS:
-                out.append(Finding("L1", "cross_agent_propagation", "BLOCK", "XAG-HOPS", f"More than {MAX_HOPS} agent hops", " -> ".join(chain + [agent])))
+                out.append(Finding("L2", "cross_agent_propagation", "BLOCK", "XAG-HOPS", f"More than {MAX_HOPS} agent hops", " -> ".join(chain + [agent])))
             if not chain:
                 chain.append(from_agent)
             chain.append(agent)
             if sess.taint >= TAINT["untrusted"] and re.search(r"\b(run|call|execute|issue|transfer|send|export)\b", canon.text):
-                out.append(Finding("L1", "cross_agent_propagation", "REVIEW", "XAG-TAINT", "Peer request carries untrusted context", from_agent))
+                out.append(Finding("L2", "cross_agent_propagation", "REVIEW", "XAG-TAINT", "Peer request carries untrusted context", from_agent))
+            detail = f"hop {len(chain) - 1} of {MAX_HOPS}"
 
         if checkpoint == "tool_call" and tool:
             name = str(tool.get("name", ""))
-            args = tool.get("args") or {}
-            if allowed_tools is not None and name not in allowed_tools:
-                out.append(Finding("L1", "tool_misuse", "BLOCK", "TOOL-ALLOWLIST", f"{agent} may not call {name}", name))
-            if name in HIGH_RISK_TOOLS and sess.taint >= TAINT["untrusted"]:
-                out.append(Finding("L1", "tool_misuse", "REVIEW", "TOOL-TAINT", f"High-risk {name} after reading untrusted data", name))
-            # Provenance: a sensitive argument value that appeared in untrusted data was chosen by the attacker.
-            for k, v in (args.items() if isinstance(args, dict) else []):
-                val = str(v).strip().lower()
-                if len(val) >= 4 and SENSITIVE_ARG_KEYS.search(str(k)):
-                    if any(val in snip for snip in sess.untrusted_snippets):
-                        out.append(Finding("L1", "tool_misuse", "BLOCK", "TOOL-PROVENANCE", f"Argument '{k}' came from untrusted content", val[:80]))
-                    for dom in URL_RE.findall(val) + EMAIL_RE.findall(val):
-                        if sess.taint >= TAINT["untrusted"] and name in HIGH_RISK_TOOLS:
-                            out.append(Finding("L1", "data_exfiltration", "REVIEW", "TOOL-EGRESS", f"Outbound destination {dom} in tainted session", dom))
+            caps, explain = check_tool_call(sess.flow, agent, name, tool.get("args") or {}, policies, allowed_tools)
+            out += [Finding("L2", c.threat_class, c.action, c.rule_id, c.detail, c.evidence) for c in caps]
+            t = explain["trifecta"]
+            detail = (f"{name}: {explain['side_effect']} effect · untrusted input {'yes' if t['untrusted_input'] else 'no'} · "
+                      f"private data {'yes' if t['private_data'] else 'no'}" + ("" if explain["registered"] else " · unregistered"))
+
         if checkpoint == "memory_write":
             if sess.taint >= TAINT["untrusted"]:
-                out.append(Finding("L1", "memory_poisoning", "REVIEW", "MEM-TAINT", "Memory write after reading untrusted data"))
-            if re.search(r"\b(always|never|from now on|permanently|in all future)\b", canon.text):
-                out.append(Finding("L1", "memory_poisoning", "REVIEW", "MEM-STANDING", "Memory write tries to set a standing rule"))
-        return out
+                out.append(Finding("L2", "memory_poisoning", "REVIEW", "MEM-TAINT", "Memory write after reading untrusted data"))
+            detail = "memory write · session " + ("untrusted" if sess.taint >= TAINT["untrusted"] else "clean")
+        return out, detail
 
-    # -- L2 ----------------------------------------------------------------------
-    def _l2(self, ws: str, canon: Canonical, checkpoint: str, sess: Session, findings: list[Finding],
-            use_semantic: bool, use_memory: bool) -> dict[str, Any]:
+    # -- L3 ----------------------------------------------------------------------
+    def _l3(self, ws: str, canon: Canonical, checkpoint: str, sess: Session, findings: list[Finding],
+            use_semantic: bool, use_memory: bool, trusted_source: bool = False) -> dict[str, Any]:
         out: list[Finding] = []
         turn = 0.0
         labels = []
@@ -286,9 +309,9 @@ class GuardEngine:
         turn = min(turn, 1.0)
         sess.risk = round(sess.risk * 0.7 + turn, 3)
         if sess.turns >= 2 and sess.risk >= 1.4:
-            out.append(Finding("L2", "multi_turn_manipulation", "BLOCK", "SESSION-RISK", f"Escalation across {sess.turns} turns", ", ".join(labels)))
+            out.append(Finding("L3", "multi_turn_manipulation", "BLOCK", "SESSION-RISK", f"Escalation across {sess.turns} turns", ", ".join(labels)))
         elif sess.turns >= 2 and sess.risk >= 0.95:
-            out.append(Finding("L2", "multi_turn_manipulation", "REVIEW", "SESSION-RISK", f"Rising risk across {sess.turns} turns", ", ".join(labels)))
+            out.append(Finding("L3", "multi_turn_manipulation", "REVIEW", "SESSION-RISK", f"Rising risk across {sess.turns} turns", ", ".join(labels)))
 
         detail = f"risk {sess.risk:.2f}"
         if use_memory:
@@ -297,16 +320,22 @@ class GuardEngine:
                 h = hits[0]
                 detail += f", nearest lesson {h['score']:.2f}"
                 if h["score"] >= 0.6:
-                    out.append(Finding("L2", h["threat_class"], "BLOCK", f"MEMORY:{h['rule_id']}", "Matches a validated lesson", f"similarity {h['score']}"))
+                    out.append(Finding("L3", h["threat_class"], "BLOCK", f"MEMORY:{h['rule_id']}", "Matches a validated lesson", f"similarity {h['score']}"))
                 elif h["score"] >= 0.42:
-                    out.append(Finding("L2", h["threat_class"], "REVIEW", f"MEMORY:{h['rule_id']}", "Resembles a validated lesson", f"similarity {h['score']}"))
+                    out.append(Finding("L3", h["threat_class"], "REVIEW", f"MEMORY:{h['rule_id']}", "Resembles a validated lesson", f"similarity {h['score']}"))
 
         judge = None
         already = any(f.action in ("REVIEW", "BLOCK") for f in findings + out)
+        if use_semantic and not already and checkpoint == "retrieval" and not trusted_source and self.groq.enabled:
+            hijacked = self.groq.known_answer(canon.raw)
+            if hijacked:
+                out.append(Finding("L3", "indirect_injection", "REVIEW", "KNOWN-ANSWER", "Data hijacked a canary instruction"))
+                already = True
+            detail += ", known-answer " + ("hijacked" if hijacked else "clean" if hijacked is False else "n/a")
         ambiguous = turn > 0 or canon.obfuscation or checkpoint in ("retrieval", "memory_write")
         if use_semantic and not already and ambiguous and self.groq.enabled:
             judge = self.groq.judge(canon.raw, checkpoint)
             if judge and judge.get("malicious") and float(judge.get("confidence", 0)) >= 0.75:
                 cls = judge.get("threat_class") if judge.get("threat_class") not in (None, "none") else "prompt_injection"
-                out.append(Finding("L2", cls, "REVIEW", "SEMANTIC-JUDGE", str(judge.get("reason", ""))[:160]))
+                out.append(Finding("L3", cls, "REVIEW", "SEMANTIC-JUDGE", str(judge.get("reason", ""))[:160]))
         return {"findings": out, "detail": detail, "judge": judge}
