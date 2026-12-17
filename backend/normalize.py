@@ -122,9 +122,9 @@ _REDACTIONS = [
 ]
 
 
-def redact(text: str, limit: int = 220) -> str:
+def redact(text: str, limit: int | None = 220) -> str:
     out = text
     for pat, repl in _REDACTIONS:
         out = pat.sub(repl, out)
     out = re.sub(r"\s+", " ", out).strip()
-    return out if len(out) <= limit else out[: limit - 1] + "…"
+    return out if limit is None or len(out) <= limit else out[: limit - 1] + "…"

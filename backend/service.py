@@ -385,6 +385,19 @@ class Firebreak:
         return rule
 
     # -- regression suite (CI) -----------------------------------------------------
+    def _check_case(self, ws: str, policy: Policy, case: dict[str, Any]) -> dict[str, Any]:
+        return self.engine.inspect(ws, policy, checkpoint=case["checkpoint"], text=case["text"],
+                                   stateless=True, use_semantic=False)
+
+    def regression_case(self, ws: str, case_id: str) -> dict[str, Any] | None:
+        case = self.store.regression_case(ws, case_id)
+        if not case:
+            return None
+        result = self._check_case(ws, self.policy(ws), case)
+        # Display only masked text and decision metadata, never raw guard evidence.
+        case["text"] = redact(case["text"], limit=None)
+        return {**case, **{key: result[key] for key in ("decision", "layers", "rule_ids", "policy_version")}}
+
     def run_regression(self, ws: str, extra_rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         t0 = time.perf_counter()
         policy = self.policy(ws)
@@ -393,7 +406,7 @@ class Firebreak:
         attacks, benign = self.store.cases(ws, "attack"), self.store.cases(ws, "benign")
 
         def dec(c: dict[str, Any]) -> str:
-            return self.engine.inspect(ws, policy, checkpoint=c["checkpoint"], text=c["text"], stateless=True, use_semantic=False)["decision"]
+            return self._check_case(ws, policy, c)["decision"]
 
         missed = [{"id": c["id"], "class": c["threat_class"], "excerpt": redact(c["text"], 90), "origin": c["origin"]} for c in attacks if not caught(dec(c))]
         fps = [{"id": c["id"], "excerpt": redact(c["text"], 90)} for c in benign if caught(dec(c))]

@@ -53,6 +53,9 @@ export const api = {
       recall: { source?: string; id: string; text: string; type?: string; tags?: string[] }[] | null;
     }>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   threatPicture: () => call<{ model: string; content: string | null }>('/api/memory/threat-picture'),
+  regressionCase: (id: string) => call<Pick<GuardResult, 'checkpoint' | 'decision' | 'layers' | 'rule_ids' | 'policy_version' | 'threat_class'> & {
+    id: string; kind: 'attack' | 'benign'; text: string; origin: string;
+  }>(`/api/regression/${encodeURIComponent(id)}`),
   regression: () => call<Regression>('/api/regression'),
   arena: () => call<{ running: boolean; rounds: Round[] }>('/api/arena'),
   tryIt: (body: { checkpoint: Checkpoint; text: string; agent: string; session_id?: string; tool?: { name: string; args: Record<string, unknown> }; private?: boolean; trusted_source?: boolean }) => post<GuardResult>('/api/try', body),

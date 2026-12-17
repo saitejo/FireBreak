@@ -239,6 +239,10 @@ class Store:
                 self._exec("UPDATE regression_cases SET origin=? WHERE id=?", (origin, row["id"]))
             return row["id"] if row else None
 
+    def regression_case(self, ws: str, case_id: str) -> dict[str, Any] | None:
+        return self._one("SELECT id, kind, checkpoint, origin, threat_class, text FROM regression_cases "
+                         "WHERE ws=? AND id=?", (ws, case_id))
+
     def cases(self, ws: str, kind: str | None = None) -> list[dict[str, Any]]:
         sql = "SELECT * FROM regression_cases WHERE ws=?" + (" AND kind=?" if kind else "") + " ORDER BY created_at"
         rows = self._all(sql, (ws, kind) if kind else (ws,))

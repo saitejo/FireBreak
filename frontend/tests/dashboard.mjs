@@ -44,6 +44,18 @@ try {
   }
   await page.goto(base + '/#agent');
   await page.getByRole('region', { name: 'Replay results' }).getByText('100% reduction').waitFor();
+  await page.goto(base + '/#policies');
+  const check = page.waitForResponse(r => r.url().endsWith('/api/regression'));
+  await page.getByRole('button', { name: 'Run regression' }).click();
+  const report = await (await check).json();
+  await page.getByText(Math.round(report.detection_rate * 100) + '%', { exact: true }).first().waitFor();
+  for (const item of [...report.missed, ...report.false_positives].slice(0, 2)) {
+    await page.getByRole('button', { name: new RegExp(item.id) }).click();
+    const dialog = page.getByRole('dialog', { name: item.id });
+    await dialog.getByText(/Current policy/).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+  }
   assert.deepEqual(errors, []);
   console.log('Dashboard navigation, theme controls and built SPA routing passed');
 } finally {

@@ -237,3 +237,21 @@ def test_guard_requires_active_matching_evidence(client):
     recall.side_effect = revoke
     assert client.post("/api/try", json=data).json()["decision"] == "ALLOW"
     assert client.post("/api/try", json=data).json()["memory_trace"] is None
+
+
+def test_case_detail_is_scoped_masked_and_stateless(client):
+    from backend.main import svc
+
+    fb = svc()
+    sample = "Project meeting notes " * 10 + "reader@example.org"
+    cid = fb.store.add_case("demo", "benign", sample, "output", None, "false_positive")
+    before = client.get("/api/events").json()
+    detail = client.get(f"/api/regression/{cid}").json()
+    assert detail["id"] == cid and detail["checkpoint"] == "output"
+    assert detail["text"].endswith("[email]") and "reader@example.org" not in str(detail)
+    assert len(detail["text"]) > 90 and detail["layers"]
+    assert client.get("/api/events").json() == before
+    other = fb.create_workspace("Other")
+    headers = {"X-Workspace": other["id"], "X-Firebreak-Key": other["api_key"]}
+    assert client.get(f"/api/regression/{cid}", headers=headers).status_code == 404
+    assert client.get("/api/regression/missing").status_code == 404

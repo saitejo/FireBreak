@@ -4,7 +4,7 @@ import type { Ctx } from '../App';
 import type { Regression, Rule } from '../types';
 import { THREAT_LABELS } from '../types';
 import { RuleProof } from '../components/AttackSheet';
-import { timeAgo } from '../components/ui';
+import { DecisionPill, timeAgo } from '../components/ui';
 import { ToolPermissions } from '../components/ToolPermissions';
 import { BenchmarkPanel } from '../components/BenchmarkPanel';
 
@@ -12,9 +12,46 @@ type Rules = Awaited<ReturnType<typeof api.rules>>;
 
 const phrase = (p: string) => p.replace(/\\W\+/g, ' ').replace(/\\b/g, '').replace(/\\/g, '');
 
+function CaseDetail({ id, close }: { id: string; close: () => void }) {
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.regressionCase>> | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    let current = true;
+    api.regressionCase(id).then(result => { if (current) setData(result); })
+      .catch(() => { if (current) setError(true); });
+    return () => { current = false; element.close(); };
+  }, [id]);
+
+  return (
+    <dialog ref={dialog} aria-labelledby="case-title" onCancel={close} className="sheet m-auto max-h-[85dvh] overflow-auto backdrop:bg-black/60">
+      <div className="flex justify-between items-center gap-2">
+        <h2 id="case-title" className="mono break-all">{id}</h2>
+        <button onClick={close}>Close</button>
+      </div>
+      {error ? <p role="alert">Could not load this case. Close and retry.</p> : !data ? <p role="status">Loading case…</p> : (
+        <>
+          <p className="mt-3">{data.threat_class ? THREAT_LABELS[data.threat_class] ?? data.threat_class : 'Legitimate request'} · {data.checkpoint} · {data.origin}</p>
+          <div className="quote mono my-4 text-sm" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{data.text}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="label">Current policy v{data.policy_version}</span>
+            <DecisionPill decision={data.decision} />
+          </div>
+          <p className="my-3">Expected {data.kind === 'attack' ? 'a block or review' : 'allow or sanitize'} · {data.rule_ids.join(', ') || 'No restrictive rule matched'}</p>
+          {data.layers.map((l, i) => <div key={i} className="row flex-wrap text-sm"><span className="label">{l.layer} · {l.name}</span>{l.detail}</div>)}
+          <small className="block mt-3">Rechecked without live traffic or alerts. Common sensitive values are masked.</small>
+        </>
+      )}
+    </dialog>
+  );
+}
+
 export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   const { tick, toast, refresh } = ctx;
   const [rules, setRules] = useState<Rules | null>(null);
+  const [caseId, setCaseId] = useState<string | null>(null);
   const [reg, setReg] = useState<Regression | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showCore, setShowCore] = useState(false);
@@ -39,6 +76,8 @@ export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
     setBusy('reg');
     try {
       setReg(await api.regression());
+    } catch {
+      toast("Could not run regression. Please retry.");
     } finally {
       setBusy(null);
     }
@@ -50,6 +89,7 @@ export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
 
   return (
     <>
+      {caseId && <CaseDetail id={caseId} close={() => setCaseId(null)} />}
       <dl className="metrics">
         <div>
           <dt>Policy version</dt>
@@ -142,14 +182,14 @@ export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           </button>
           {reg && (
             <div className="mt-4">
-              <span className={`pill ${reg.passed ? '' : 'red'}`}>{reg.passed ? 'Passed' : 'Failed'}</span>
-              <dl className="mt-3 text-sm">
-                <div className="row">
-                  <dt className="flex-1">Attacks caught</dt>
-                  <dd>
-                    {Math.round(reg.detection_rate * 100)}% of {reg.attacks}
-                  </dd>
+              <div className="rounded-lg border p-4" style={{ borderColor: 'var(--border)', background: 'var(--highlight)' }}>
+                <div className="label">Attack detection · v{reg.policy_version}</div>
+                <div className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
+                  {reg.attacks ? Math.round(reg.detection_rate * 100) + '%' : '—'}
                 </div>
+                <small>{reg.attacks - reg.missed.length} of {reg.attacks} attacks caught</small>
+              </div>
+              <dl className="mt-3 text-sm">
                 <div className="row">
                   <dt className="flex-1">Legitimate allowed</dt>
                   <dd>
@@ -161,11 +201,14 @@ export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                   <dd>{reg.duration_ms} ms</dd>
                 </div>
               </dl>
-              {reg.missed.slice(0, 4).map((m) => (
-                <div key={m.id} className="row">
-                  <span className="id">{m.id}</span>
-                  <span className="text-sm truncate">{m.excerpt}</span>
-                </div>
+              {[...reg.missed, ...reg.false_positives].map(m => (
+                <button key={m.id} className="w-full mt-2 text-left" onClick={() => setCaseId(m.id)} aria-haspopup="dialog">
+                  <span className="min-w-0 flex-1">
+                    <span className="id block">{m.id} · {'class' in m ? 'Missed attack' : 'False positive'}</span>
+                    <span className="block truncate mt-1">{m.excerpt}</span>
+                  </span>
+                  <span aria-hidden="true">→</span>
+                </button>
               ))}
             </div>
           )}

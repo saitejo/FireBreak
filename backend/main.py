@@ -327,6 +327,14 @@ def threat_picture(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return {"model": "threat-picture", "content": svc().memory.threat_picture(ws)}
 
 
+@app.get("/api/regression/{case_id}", dependencies=[Depends(limit("case-detail", 60))])
+def regression_case(case_id: str, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    case = svc().regression_case(ws, case_id)
+    if case is None:
+        raise HTTPException(404, "Case not found")
+    return case
+
+
 @app.get("/api/regression")
 def regression(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().run_regression(ws)
