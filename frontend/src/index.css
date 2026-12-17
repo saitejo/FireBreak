@@ -244,3 +244,76 @@ pre.code { background: var(--hover); border-radius: 8px; padding: 14px; font-siz
 .ops button { transition: background-color .15s, border-color .15s, color .15s, transform .1s; }
 .ops button:active:not(:disabled) { transform: scale(.98); }
 @media (prefers-reduced-motion: reduce) { .page-in, .toast, .step-in, .verdict-in, .boot-card svg, .boot-bar::after, .skel, .spinner { animation: none !important; } }
+
+/* ---- phones: bottom tab bar + numbered "More" sheet ------------------------------- */
+.tabbar, .more-sheet { display: none; }
+@media (max-width: 760px) {
+  .topnav .navitems, .topnav .themes, .notice { display: none; }
+  .topnav .inner { padding: 14px 18px; }
+  main.ops { padding: 0 16px calc(96px + env(safe-area-inset-bottom)) !important; }
+  html, body { overflow-x: hidden; }
+  pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  table { display: block; overflow-x: auto; }
+  svg.map, .map svg { width: 100%; height: auto; }
+
+  .tabbar {
+    display: grid; grid-template-columns: repeat(5, 1fr); align-items: end;
+    position: fixed; inset: auto 0 0 0; z-index: 40;
+    padding: 8px 6px calc(10px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+  }
+  .tab {
+    display: flex; flex-direction: column; align-items: center; gap: 5px; position: relative;
+    padding: 6px 0 2px; background: none; border: 0; color: var(--muted);
+    font-size: 10.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
+  }
+  .tab[aria-current="page"] { color: var(--secondary); }
+  .tab[aria-current="page"]::before {
+    content: ""; position: absolute; top: -9px; left: 22%; right: 22%; height: 3px; background: var(--secondary);
+  }
+  .tab-fab {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0;
+    color: var(--fg); font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+    transform: translateY(-14px);
+  }
+  .tab-fab svg {
+    box-sizing: content-box; padding: 15px 17px; border-radius: 16px; color: #fff;
+    background: linear-gradient(180deg, var(--secondary), var(--action, #b0121c));
+    box-shadow: 0 10px 28px -8px color-mix(in srgb, var(--secondary) 70%, transparent);
+  }
+  .tab-fab:active svg { transform: scale(.94); }
+
+  .more-sheet {
+    display: block; position: fixed; inset: 0 0 0 0; z-index: 35; overflow-y: auto;
+    padding: 28px 20px calc(110px + env(safe-area-inset-bottom));
+    background-color: var(--bg); background-image: linear-gradient(180deg, transparent 35%, color-mix(in srgb, var(--secondary) 35%, transparent) 130%);
+  }
+  .more-sheet .eyebrow { font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: var(--muted); }
+  .more-sheet h1 { font-size: 44px; font-weight: 750; letter-spacing: -.03em; margin: 10px 0 18px; text-transform: uppercase; }
+  .more-sheet ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .more-sheet li { border-bottom: 1px solid var(--border); }
+  .more-sheet li button {
+    width: 100%; display: flex; align-items: center; gap: 16px; padding: 18px 2px;
+    background: none; border: 0; color: var(--fg); text-align: left;
+  }
+  .more-sheet .num { font-size: 26px; font-weight: 300; color: var(--muted); width: 42px; font-variant-numeric: tabular-nums; }
+  .more-sheet .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .more-sheet .txt b { font-size: 18px; font-weight: 650; }
+  .more-sheet .txt small { font-size: 13.5px; color: var(--muted); }
+  .more-sheet em { font-style: normal; font-size: 13px; font-weight: 700; color: #fff; background: var(--secondary); padding: 3px 7px; }
+  .more-sheet button[aria-current="page"] .num, .more-sheet button[aria-current="page"] b { color: var(--secondary); }
+  .more-sheet .themes { display: flex; gap: 8px; margin-top: 24px; }
+  .more-sheet .themes button { flex: 1; padding: 10px; text-transform: capitalize; }
+}
+@media (max-width: 760px) {
+  .ops .tabbar button, .ops .more-sheet li button {
+    border: 0; background: none; box-shadow: none; border-radius: 0; min-height: 0; height: auto; padding-inline: 0;
+  }
+  .ops .tabbar .tab, .ops .tabbar .tab-fab { display: flex; flex-direction: column; justify-content: flex-end; }
+  .ops .tabbar .tab { font-size: 9.5px; letter-spacing: .08em; padding: 6px 0 2px; }
+  .ops .tabbar .tab-fab { padding: 0; font-size: 9.5px; letter-spacing: .1em; }
+  .ops .tabbar .tab-fab svg { padding: 14px 16px; border-radius: 16px; }
+  .ops .tabbar .tab[aria-current="page"]::before { top: -8px; }
+}
+@media (max-width: 760px) { .ops .tabbar button:not(:disabled):hover { background: none; } }

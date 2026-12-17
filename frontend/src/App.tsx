@@ -36,6 +36,18 @@ const PAGES: { id: Page; label: string; icon: string }[] = [
   { id: 'connect', label: 'Connect', icon: 'M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5' },
 ];
 
+const MORE_SUB: Record<Page, string> = {
+  overview: 'System map · live traffic',
+  agent: 'Real model · real incidents',
+  threats: 'Every decision · evidence',
+  redblue: 'Pathogens vs antibodies',
+  policies: 'Rules · tools · benchmark',
+  memory: 'Hindsight · recall · threat picture',
+  audit: 'Who changed what, when',
+  connect: 'SDK · HTTP · CI',
+};
+const TABS: Page[] = ['overview', 'agent', 'redblue'];
+
 const SUB: Record<Page, (o: OverviewData | null) => string> = {
   overview: () => new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }),
   agent: () => 'The same agent and the same email, with and without Firebreak',
@@ -134,6 +146,7 @@ function App() {
     };
   }, [refresh]);
 
+  const [more, setMore] = useState(false);
   const ctx: Ctx = { overview, events, tick, tokens, refresh, toast, go };
   const current = PAGES.find((p) => p.id === page)!;
   const pending = overview?.pending_approval ?? 0;
@@ -192,6 +205,48 @@ function App() {
         </div>
       </div>
 
+      <nav className="tabbar" aria-label="Pages">
+        {TABS.slice(0, 2).map((id) => <Tab key={id} p={PAGES.find((x) => x.id === id)!} on={page === id && !more} onClick={() => { setMore(false); go(id); }} />)}
+        <button className="tab-fab" onClick={() => { setMore(false); setSheet(true); }} aria-label="Test an attack">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+            <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />
+          </svg>
+          <span>Test</span>
+        </button>
+        {TABS.slice(2).map((id) => <Tab key={id} p={PAGES.find((x) => x.id === id)!} on={page === id && !more} onClick={() => { setMore(false); go(id); }} />)}
+        <Tab p={{ label: 'More', icon: 'M4 7h16M4 12h16M4 17h16' }} on={more || !TABS.includes(page)} onClick={() => setMore((m) => !m)} />
+      </nav>
+      {more && (
+        <div className="more-sheet" role="dialog" aria-label="All pages">
+          <p className="eyebrow">Firebreak</p>
+          <h1>More</h1>
+          <ol>
+            {PAGES.map((p, i) => (
+              <li key={p.id}>
+                <button onClick={() => { setMore(false); go(p.id); }} aria-current={p.id === page ? 'page' : undefined}>
+                  <span className="num">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="txt">
+                    <b>{p.label}</b>
+                    <small>{MORE_SUB[p.id]}</small>
+                  </span>
+                  {p.id === 'policies' && pending > 0 && <em>{pending}</em>}
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d={p.icon} />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="themes" role="group" aria-label="Theme">
+            {(['system', 'light', 'dark'] as Theme[]).map((t) => (
+              <button key={t} aria-pressed={theme === t} onClick={() => setTheme(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <AttackSheet open={sheet} onClose={() => setSheet(false)} onChange={refresh} toast={toast} />
       {toastMsg && (
         <div className="toast" role="status">
@@ -199,6 +254,17 @@ function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function Tab({ p, on, onClick }: { p: { label: string; icon: string }; on: boolean; onClick: () => void }) {
+  return (
+    <button className="tab" aria-current={on ? 'page' : undefined} onClick={onClick}>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d={p.icon} />
+      </svg>
+      <span>{p.label === 'Live agent' ? 'Agent' : p.label === 'Immune lab' ? 'Immune' : p.label}</span>
+    </button>
   );
 }
 
