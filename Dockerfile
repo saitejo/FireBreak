@@ -16,6 +16,7 @@ COPY backend/ backend/
 COPY sdk/ sdk/
 COPY --from=web /web/dist frontend/dist
 RUN mkdir -p /data && useradd -m firebreak && chown -R firebreak /data /app
-USER firebreak
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
+# Railway mounts the volume at /data owned by root, after the image is built. Start as root
+# only long enough to hand that directory to the app user, then drop privileges for good.
+CMD ["sh", "-c", "chown -R firebreak /data && exec setpriv --reuid=firebreak --regid=firebreak --init-groups uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
