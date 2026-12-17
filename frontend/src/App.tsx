@@ -61,9 +61,18 @@ const SUB: Record<Page, (o: OverviewData | null) => string> = {
 
 type Theme = 'system' | 'light' | 'dark';
 
+function pageFromHash(): Page {
+  const id = location.hash === '#immune' ? 'redblue' : location.hash.slice(1);
+  return PAGES.find((p) => p.id === id)?.id ?? 'overview';
+}
+
 function App() {
-  const initial = (location.hash.slice(1) as Page) || 'overview';
-  const [page, setPage] = useState<Page>(PAGES.some((p) => p.id === initial) ? initial : 'overview');
+  const [page, setPage] = useState<Page>(pageFromHash);
+  useEffect(() => {
+    const onHashChange = () => setPage(pageFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('fb-theme') as Theme) || 'system');
   const [connected, setConnected] = useState(false);
   const [overview, setOverview] = useState<OverviewData | null>(null);
@@ -174,7 +183,7 @@ function App() {
           </div>
           <div className="themes" role="group" aria-label="Theme">
             {(['system', 'light', 'dark'] as Theme[]).map((t) => (
-              <button key={t} aria-pressed={theme === t} onClick={() => setTheme(t)} title={`${t} theme`}>
+              <button key={t} aria-pressed={theme === t} onClick={() => setTheme(t)} aria-label={`${t} theme`} title={`${t} theme`}>
                 {t === 'system' ? '◐' : t === 'light' ? '☀' : '☾'}
               </button>
             ))}

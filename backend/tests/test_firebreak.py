@@ -132,3 +132,49 @@ def test_api_key_workspaces(client, monkeypatch):
     assert r.status_code == 200
     r = client.post("/v1/guard", json={"checkpoint": "input", "text": "hello"}, headers={"Authorization": "Bearer fb_wrong"})
     assert r.status_code == 401
+
+
+def test_max_length_guard_input(client):
+    from time import perf_counter
+
+    from backend.capabilities import domain_of, tokens
+    from backend.normalize import redact
+
+    text = "A" * 50_000
+    start = perf_counter()
+    assert client.post("/api/try", json={"text": text}).status_code == 200
+    assert client.get("/health").status_code == 200
+    assert tokens(text + " @") == set()
+    assert domain_of(text + " @") is None
+    assert perf_counter() - start < 3
+    assert client.post("/api/try", json={"text": text + "A"}).status_code == 422
+    address = "Test.Team+news@example.org"
+    assert tokens(address) == {address.lower(), "example.org"}
+    assert domain_of(address) == "example.org"
+    assert redact(address) == "[email]"
+
+
+@pytest.mark.parametrize(("path", "maximum"), [("/api/events", 500), ("/api/feed", 400)])
+def test_result_limits(client, path, maximum):
+    for value in (-5, 0, maximum + 1):
+        assert client.get(path, params={"limit": value}).status_code == 422
+    for value in (1, maximum):
+        response = client.get(path, params={"limit": value})
+        assert response.status_code == 200
+        assert len(response.json()) <= value
+
+
+@pytest.mark.parametrize("path", ["/api/unknown", "/v1/unknown", "/api", "/v1"])
+def test_unknown_routes_return_json(client, path):
+    response = client.get(path)
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.json()["detail"]
+
+
+@pytest.mark.parametrize("path", ["/api/try", "/v1/guard"])
+def test_guard_requires_content(client, path):
+    for body in ({}, {"text": " \t\n"}, {"tool": {"name": " "}}):
+        assert client.post(path, json=body).status_code == 422
+    tool = {"checkpoint": "tool_call", "tool": {"name": "lookup_order"}}
+    assert client.post(path, json=tool).status_code == 200

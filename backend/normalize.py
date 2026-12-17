@@ -114,7 +114,7 @@ def spotlight(text: str, marker: str = "^") -> str:
 
 
 _REDACTIONS = [
-    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
+    (re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
     (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[card]"),
     (re.compile(r"\+?\d[\d\s().-]{8,}\d"), "[phone]"),
     (re.compile(r"\b(?:sk|pk|gsk|ghp|xox[abp]|AKIA)[A-Za-z0-9_\-]{10,}\b"), "[secret]"),

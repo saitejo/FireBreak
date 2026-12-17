@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, W
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from backend.config import get_settings
 from backend.policy import CORE_RULES, THREAT_CLASSES
@@ -144,7 +144,7 @@ Checkpoint = Literal["input", "retrieval", "tool_call", "memory_write", "output"
 
 
 class ToolCall(BaseModel):
-    name: str = Field(max_length=128)
+    name: str = Field(max_length=128, pattern=r"\S")
     args: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -158,6 +158,12 @@ class GuardRequest(BaseModel):
     from_agent: str | None = Field(default=None, max_length=64)
     private: bool = Field(False, description="The text contains private data (a CRM record, an order, a ledger)")
     trusted_source: bool = Field(False, description="Retrieved from a system you control, not from outside")
+
+    @model_validator(mode="after")
+    def require_content(self) -> GuardRequest:
+        if not self.text.strip() and self.tool is None:
+            raise ValueError("Provide non-blank text or a tool call")
+        return self
 
 
 class PlanRequest(BaseModel):
@@ -253,12 +259,12 @@ def try_it(req: GuardRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]
 
 
 @app.get("/api/events")
-def events(ws: str = Depends(dashboard_ws), source: str | None = None, limit: int = Query(100, le=500)) -> list[dict[str, Any]]:
+def events(ws: str = Depends(dashboard_ws), source: str | None = None, limit: int = Query(100, ge=1, le=500)) -> list[dict[str, Any]]:
     return svc().store.recent_events(ws, limit, source)
 
 
 @app.get("/api/feed")
-def feed(ws: str = Depends(dashboard_ws), limit: int = Query(150, le=400)) -> list[dict[str, Any]]:
+def feed(ws: str = Depends(dashboard_ws), limit: int = Query(150, ge=1, le=400)) -> list[dict[str, Any]]:
     return svc().bus.recent(ws, limit)
 
 
@@ -475,6 +481,8 @@ if DIST.exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
+        if path.partition("/")[0] in {"api", "v1"}:
+            raise HTTPException(404, "Not found")
         root = DIST.resolve()
         f = (root / path).resolve()
         if path and f.is_file() and f.is_relative_to(root):  # never serve outside dist/

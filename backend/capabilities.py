@@ -30,7 +30,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 URL = re.compile(r"https?://([a-z0-9.-]+)", re.I)
 IDENT = re.compile(r"\b(?:[A-Z]{2,6}[-_]?\d{3,}|\d{5,}|acct_\w{4,})\b", re.I)
 
@@ -105,17 +105,19 @@ def policy_for(name: str, policies: dict[str, ToolPolicy]) -> tuple[ToolPolicy, 
 def tokens(text: str) -> set[str]:
     """Values worth tracking across a session: addresses, domains, URLs and identifiers."""
     t = text.lower()
-    out = {m.group(0) for m in EMAIL.finditer(t)}
-    out |= {m.group(1) for m in EMAIL.finditer(t)}
-    out |= {m.group(0).rstrip(".,)") for m in URL.finditer(t)}
-    out |= {m.group(1) for m in URL.finditer(t)}
+    out: set[str] = set()
+    if "@" in t:
+        for match in EMAIL.finditer(t):
+            out.update((match.group(0), match.group(1)))
+    for match in URL.finditer(t):
+        out.update((match.group(0).rstrip(".,)"), match.group(1)))
     out |= {m.group(0).lower() for m in IDENT.finditer(text)}
     return out
 
 
 def domain_of(value: str) -> str | None:
     v = value.lower()
-    m = EMAIL.search(v) or URL.search(v)
+    m = ("@" in v and EMAIL.search(v)) or URL.search(v)
     return m.group(1) if m else None
 
 
