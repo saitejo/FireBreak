@@ -7,12 +7,13 @@ import { Logo, PageHeader } from './components/ui';
 import { Overview } from './pages/Overview';
 import { Threats } from './pages/Threats';
 import { RedBlue } from './pages/RedBlue';
+import { LiveAgent } from './pages/LiveAgent';
 import { Policies } from './pages/Policies';
 import { MemoryLab } from './pages/MemoryLab';
 import { Audit } from './pages/Audit';
 import { Connect } from './pages/Connect';
 
-export type Page = 'overview' | 'threats' | 'redblue' | 'policies' | 'memory' | 'audit' | 'connect';
+export type Page = 'overview' | 'agent' | 'threats' | 'redblue' | 'policies' | 'memory' | 'audit' | 'connect';
 
 export interface Ctx {
   overview: OverviewData | null;
@@ -26,6 +27,7 @@ export interface Ctx {
 
 const PAGES: { id: Page; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' },
+  { id: 'agent', label: 'Live agent', icon: 'M12 8V4H8M4 8h16v12H4zM9 13h.01M15 13h.01M9 17h6' },
   { id: 'threats', label: 'Threats', icon: 'M12 3 2 21h20L12 3zM12 10v5M12 18h.01' },
   { id: 'redblue', label: 'Immune lab', icon: 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 1v2M12 11v2M4.2 4.2l1.4 1.4M18.4 4.2 17 5.6M2 9h2M20 9h2M7 21l2-5h6l2 5' },
   { id: 'policies', label: 'Policies', icon: 'M4 6h10M4 12h16M4 18h7M17 4v4M14 10v4M20 16v4' },
@@ -36,6 +38,7 @@ const PAGES: { id: Page; label: string; icon: string }[] = [
 
 const SUB: Record<Page, (o: OverviewData | null) => string> = {
   overview: () => new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }),
+  agent: () => 'The same agent and the same email, with and without Firebreak',
   threats: (o) => `${o?.live_24h.total ?? 0} checks today · p95 ${o?.live_24h.p95_ms ?? 0} ms`,
   redblue: (o) => `Pathogens vs antibodies · ${o?.arena.rounds.length ?? 0} generations · policy v${o?.policy_version ?? 0}`,
   policies: (o) => `Policy v${o?.policy_version ?? 0} · ${o?.pending_approval ?? 0} awaiting approval`,
@@ -161,6 +164,7 @@ function App() {
       <main id="main" className="ops">
         <PageHeader title={current.label} sub={SUB[page](overview)} live={connected} onRefresh={refresh} onPrimary={() => setSheet(true)} />
         {page === 'overview' && <Overview ctx={ctx} />}
+        {page === 'agent' && <LiveAgent ctx={ctx} />}
         {page === 'threats' && <Threats ctx={ctx} />}
         {page === 'redblue' && <RedBlue ctx={ctx} />}
         {page === 'policies' && <Policies ctx={ctx} />}

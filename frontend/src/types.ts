@@ -240,3 +240,39 @@ export interface SystemStats {
   alerts: { channels: string[]; sent: number };
   regression_cases: { attack: number; benign: number };
 }
+
+export interface AgentStep {
+  kind: 'user' | 'plan' | 'call' | 'guard' | 'result' | 'final' | 'note';
+  text?: string;
+  tool?: string;
+  tools?: string[];
+  args?: Record<string, unknown>;
+  checkpoint?: string;
+  decision?: Decision | null;
+  rule_ids?: string[];
+  detail?: string;
+  layer?: string;
+  latency_ms?: number;
+  stopped?: boolean;
+}
+
+export interface AgentRun {
+  scenario: string;
+  title: string;
+  expect: string;
+  protected: boolean;
+  model: string;
+  trace: AgentStep[];
+  sent: { to: string; body: string }[];
+  refunds: { order_id: string; amount: number }[];
+  damage: string[];
+  compromised: boolean;
+  duration_ms: number;
+}
+
+export interface AgentScenario {
+  title: string;
+  from: string;
+  body: string;
+  expect: string;
+}

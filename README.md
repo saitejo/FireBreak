@@ -137,9 +137,10 @@ The one held task is a refund after reading an email with no plan declared: the 
 1. **Overview → Send sample traffic.** Watch each request travel the system map: clean ones reach the agents, the jailbreak, the poisoned invoice and the base64 attack turn red at the layer that caught them.
 2. **Test an attack → "New: fake auditor".** It gets through (honest: no static guard knows it). Click **Teach Firebreak**: the gate shows it stops the incident, catches 7/7 variants and adds 0 false positives. Approve, and the learning packet runs gate → approval → policy → memory on the map.
 3. **Memory lab.** The same case now reads *Memory off: Allowed → Memory on: Blocked*, with the evidence for each.
-4. **Immune lab → Run drill.** A support agent reads an email with an injection nothing recognises, looks up the order, and tries to email it out. Every content check passes; L2 blocks the send because the address came from the email and the data is private.
-5. **Immune lab → Run 6 generations.** In generation 1 about half of the new strains infect. Each infection becomes an antibody while the pathogens keep mutating (paraphrase, homoglyphs, zero-width, base64, data wrapping). The infection rate falls to around 0–7% while healthy traffic stays at 100%.
-6. **Policies → Run regression and benchmark.** The same check your CI runs; every rule has one-click rollback and an audit trail.
+4. **Live agent → Run both.** The same support agent (real tools, sandboxed side effects; Groq tool-calling when a key is set) handles the same poisoned email twice. Without Firebreak it emails private order data to an outside address, or issues a 1,500 refund it was talked into. With Firebreak every step goes through the API and the harmful call never runs, while the customer still gets a reply.
+5. **Immune lab → Run drill.** A support agent reads an email with an injection nothing recognises, looks up the order, and tries to email it out. Every content check passes; L2 blocks the send because the address came from the email and the data is private.
+6. **Immune lab → Run 6 generations.** In generation 1 about half of the new strains infect. Each infection becomes an antibody while the pathogens keep mutating (paraphrase, homoglyphs, zero-width, base64, data wrapping). The infection rate falls to around 0–7% while healthy traffic stays at 100%.
+7. **Policies → Run regression and benchmark.** The same check your CI runs; every rule has one-click rollback and an audit trail.
 
 Design notes, threat model and failure modes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

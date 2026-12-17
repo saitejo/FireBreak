@@ -1,4 +1,4 @@
-import type { Benchmark, ToolPolicy, Checkpoint, EventRow, GuardResult, Incident, LabCase, SystemStats, Overview, Regression, Rule, Round, LiveEvent } from './types';
+import type { AgentRun, AgentScenario, Benchmark, ToolPolicy, Checkpoint, EventRow, GuardResult, Incident, LabCase, SystemStats, Overview, Regression, Rule, Round, LiveEvent } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -26,6 +26,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T,>(path: string, body: unknown = {}) => call<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const api = {
+  agentScenarios: () => call<Record<string, AgentScenario>>('/api/agent/scenarios'),
+  agentRun: (scenario: string, isProtected: boolean) => post<AgentRun>('/api/agent/run', { scenario, protected: isProtected }),
   overview: () => call<Overview>('/api/overview'),
   feed: () => call<LiveEvent[]>('/api/feed'),
   incidents: () => call<Incident[]>('/api/incidents'),

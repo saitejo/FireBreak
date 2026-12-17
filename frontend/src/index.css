@@ -190,3 +190,4 @@ pre.code { background: var(--hover); border-radius: 8px; padding: 14px; font-siz
 .legend .k.held::before, .legend .k.through::before { background: var(--amber); }
 .legend .k.learn::before { background: var(--green); }
 @media (prefers-reduced-motion: reduce) { .map .node rect { transition: none; } }
+.ops .chips button.on { background: var(--fg); color: var(--surface); border-color: var(--fg); }

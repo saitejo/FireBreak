@@ -312,6 +312,23 @@ def delete_tool_policy(tool: str, ws: str = Depends(dashboard_ws)) -> dict[str, 
     return {"deleted": tool}
 
 
+class AgentRunRequest(BaseModel):
+    scenario: Literal["clean", "exfiltration", "refund_fraud"] = "exfiltration"
+    protected: bool = True
+
+
+@app.post("/api/agent/run")
+def agent_run(req: AgentRunRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().run_agent(ws, req.scenario, req.protected)
+
+
+@app.get("/api/agent/scenarios")
+def agent_scenarios() -> dict[str, Any]:
+    from backend.agent import SCENARIOS
+
+    return {k: {"title": v["title"], "from": v["from"], "body": v["body"], "expect": v["expect"]} for k, v in SCENARIOS.items()}
+
+
 @app.post("/api/benchmark")
 def run_benchmark(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     return svc().benchmark(ws)
