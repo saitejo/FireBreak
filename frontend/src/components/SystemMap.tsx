@@ -291,7 +291,7 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>
-          System map <small className="muted">live · last {s?.window_h ?? 24}h, traffic and red-team drills · click any part</small>
+          System map <small className="muted">live · last {s?.window_h ?? 24}h, traffic and pathogen drills · click any part</small>
         </h2>
         <div className="flex items-center gap-3">
           <span className="id">
@@ -318,7 +318,7 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
             DECISION
           </text>
           <text className="zl" x={238} y={376}>
-            LEARNING LOOP · PROVEN BEFORE IT SHIPS
+            IMMUNE RESPONSE · EVERY ANTIBODY IS TRIALLED BEFORE IT SHIPS
           </text>
 
           {Object.entries(EDGES).map(([id, [d, , kind]]) => (
@@ -337,7 +337,7 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
           <Node reg={reg} go={go} id="tool_call" title="Tool call" metric={String(cps.tool_call ?? 0)} lines={['tool_call · fails closed']} />
           <Node reg={reg} go={go} id="memory_write" title="Memory write" metric={String(cps.memory_write ?? 0)} lines={['memory_write · fails closed']} />
           <Node reg={reg} go={go} id="output" title="Agent reply" metric={String(cps.output ?? 0)} lines={['output']} />
-          <Node reg={reg} go={go} id="red" title="Red team" accent="red" metric={String(s?.sources.arena ?? 0)} lines={['Mutates attacks:', 'encode · homoglyph · split']} />
+          <Node reg={reg} go={go} id="red" title="Pathogen lab" accent="red" metric={String(s?.sources.arena ?? 0)} lines={['Adaptive strains:', 'paraphrase · encode · wrap']} />
 
           <Node reg={reg} go={go} id="l0" title="L0 Canonicalize" accent="engine" foot={`${layerCaught('L0')} caught`} lines={['Decode b64 · hex · rot13', 'Fold homoglyphs, 0-width', 'Reveal hidden markup']} />
           <Node reg={reg} go={go} id="l1" title="L1 Content" accent="engine" foot={`${layerCaught('L1')} caught`}
@@ -353,19 +353,19 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
           <Node reg={reg} go={go} id="agents" title="Agents" lines={['3 protected']} />
           <Node reg={reg} go={go} id="band" title="Band" lines={[s?.alerts.channels.includes('band') ? `${s.alerts.sent} alerts` : 'alerts off']} />
 
-          <Node reg={reg} go={go} id="incident" title="Incident" metric={String(s?.incidents.total ?? 0)} lines={[`${s?.incidents.missed ?? 0} got through`, 'redacted, hashed']} />
-          <Node reg={reg} go={go} id="proposer" title="Rule proposer" metric={String(s?.learning.drafted ?? 0)} lines={['Hindsight reflect → Groq', '→ phrase mining fallback']} />
+          <Node reg={reg} go={go} id="incident" title="Infection" metric={String(s?.incidents.total ?? 0)} lines={[`${s?.incidents.missed ?? 0} got through`, 'redacted, hashed']} />
+          <Node reg={reg} go={go} id="proposer" title="Antibody design" metric={String(s?.learning.drafted ?? 0)} lines={['Hindsight reflect → Groq', '→ phrase mining fallback']} />
           <Node reg={reg} go={go}
             id="gate"
-            title="Regression gate"
+            title="Trial"
             metric={`${s?.learning.gate_passed ?? 0}/${(s?.learning.gate_passed ?? 0) + (s?.learning.gate_rejected ?? 0)}`}
-            lines={['lint · stops it · variants', `0 FP on ${s?.regression_cases.benign ?? 0} · ${s?.regression_cases.attack ?? 0} replays`]}
+            lines={['stops it · catches variants', `0 FP on ${s?.regression_cases.benign ?? 0} · ${s?.regression_cases.attack ?? 0} replays`]}
           />
           <Node reg={reg} go={go} id="approval" title="Approval" metric={`${s?.learning.pending ?? 0} waiting`} lines={['Human, or autopilot in drills', 'one-click rollback']} />
           <Node reg={reg} go={go} id="policy" title={`Policy v${s?.policy_version ?? 0}`} metric={`${s?.learning.active ?? 0} rules · ${s?.tool_policies ?? 0} tools`} lines={['Content rules → L1 · tool privileges → L2 · versioned']} />
           <Node reg={reg} go={go}
             id="memory"
-            title="Hindsight"
+            title="Immune memory"
             metric={s?.memory.mode === 'hindsight' ? 'cloud' : 'local'}
             lines={[`blue ${s?.memory.validated_lessons ?? 0} lessons · red ${s?.memory.red_observations ?? 0}`]}
           />
@@ -377,8 +377,8 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
         <span className="k clean">Clean request</span>
         <span className="k caught">Caught</span>
         <span className="k held">Held for review</span>
-        <span className="k through">Got through</span>
-        <span className="k learn">Learning</span>
+        <span className="k through">Infection</span>
+        <span className="k learn">Immune response</span>
       </div>
     </div>
   );

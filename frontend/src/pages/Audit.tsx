@@ -12,7 +12,7 @@ const WORDS: Record<string, string> = {
   'rule.approved': 'Rule approved',
   'rule.rejected': 'Rule rejected',
   'rule.rolled_back': 'Rule rolled back',
-  'arena.completed': 'Red-team exercise finished',
+  'arena.completed': 'Pathogen drill finished',
   'benign.added': 'Legitimate example added',
   'workspace.key_rotated': 'API key rotated',
 };

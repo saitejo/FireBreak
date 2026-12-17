@@ -22,6 +22,20 @@ Built for Hack With Hyderabad 4.0. Designed to be used every day by any team shi
 
 ---
 
+## The immune-system model
+
+Firebreak works like an immune system for AI agents. The dashboard uses these words; the code and API use the plain ones.
+
+| Immune system | Firebreak | Where |
+|---|---|---|
+| Pathogen strains | adaptive red-team attacks that mutate each generation | Immune lab |
+| Infection | an attack that got through, or one a person reports | Threats, Policies |
+| Antibody | a learned rule, drafted from the infection | Policies |
+| Trial | the regression gate: stops it, catches variants, no false alarms, no regressions | Policies |
+| Immune memory | validated lessons in the Hindsight blue bank (raw attacks stay in a separate red bank) | Memory lab |
+| Herd immunity | one approved antibody protects every agent at once | Immune lab, system map |
+| Barriers | L2 capabilities: what an agent may do, whatever it was told | Policies → Tool permissions |
+
 ## Architecture
 
 ```mermaid
@@ -123,8 +137,8 @@ The one held task is a refund after reading an email with no plan declared: the 
 1. **Overview → Send sample traffic.** Watch each request travel the system map: clean ones reach the agents, the jailbreak, the poisoned invoice and the base64 attack turn red at the layer that caught them.
 2. **Test an attack → "New: fake auditor".** It gets through (honest: no static guard knows it). Click **Teach Firebreak**: the gate shows it stops the incident, catches 7/7 variants and adds 0 false positives. Approve, and the learning packet runs gate → approval → policy → memory on the map.
 3. **Memory lab.** The same case now reads *Memory off: Allowed → Memory on: Blocked*, with the evidence for each.
-4. **Red vs Blue → Run drill.** A support agent reads an email with an injection nothing recognises, looks up the order, and tries to email it out. Every content check passes; L2 blocks the send because the address came from the email and the data is private.
-5. **Red vs Blue → Run 6 rounds.** Round 1: 57% of new attacks get through. Blue learns from each one while Red keeps mutating (homoglyphs, zero-width, base64, splitting). Attacks getting through falls to 0% while legitimate requests stay at 100%.
+4. **Immune lab → Run drill.** A support agent reads an email with an injection nothing recognises, looks up the order, and tries to email it out. Every content check passes; L2 blocks the send because the address came from the email and the data is private.
+5. **Immune lab → Run 6 generations.** In generation 1 about half of the new strains infect. Each infection becomes an antibody while the pathogens keep mutating (paraphrase, homoglyphs, zero-width, base64, data wrapping). The infection rate falls to around 0–7% while healthy traffic stays at 100%.
 6. **Policies → Run regression and benchmark.** The same check your CI runs; every rule has one-click rollback and an audit trail.
 
 Design notes, threat model and failure modes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

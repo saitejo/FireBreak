@@ -27,7 +27,7 @@ export interface Ctx {
 const PAGES: { id: Page; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' },
   { id: 'threats', label: 'Threats', icon: 'M12 3 2 21h20L12 3zM12 10v5M12 18h.01' },
-  { id: 'redblue', label: 'Red vs Blue', icon: 'M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2' },
+  { id: 'redblue', label: 'Immune lab', icon: 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 1v2M12 11v2M4.2 4.2l1.4 1.4M18.4 4.2 17 5.6M2 9h2M20 9h2M7 21l2-5h6l2 5' },
   { id: 'policies', label: 'Policies', icon: 'M4 6h10M4 12h16M4 18h7M17 4v4M14 10v4M20 16v4' },
   { id: 'memory', label: 'Memory lab', icon: 'M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3zM3 6v6c0 1.66 4.03 3 9 3s9-1.34 9-3V6M3 12v6c0 1.66 4.03 3 9 3s9-1.34 9-3v-6' },
   { id: 'audit', label: 'Audit log', icon: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 3' },
@@ -37,7 +37,7 @@ const PAGES: { id: Page; label: string; icon: string }[] = [
 const SUB: Record<Page, (o: OverviewData | null) => string> = {
   overview: () => new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }),
   threats: (o) => `${o?.live_24h.total ?? 0} checks today · p95 ${o?.live_24h.p95_ms ?? 0} ms`,
-  redblue: (o) => `${o?.arena.rounds.length ?? 0} rounds · policy v${o?.policy_version ?? 0}`,
+  redblue: (o) => `Pathogens vs antibodies · ${o?.arena.rounds.length ?? 0} generations · policy v${o?.policy_version ?? 0}`,
   policies: (o) => `Policy v${o?.policy_version ?? 0} · ${o?.pending_approval ?? 0} awaiting approval`,
   memory: (o) => `${o?.memory.validated_lessons ?? 0} validated lessons · ${o?.memory.mode === 'hindsight' ? 'Hindsight cloud' : 'Local memory'}`,
   audit: () => 'Every policy change, with who and when',

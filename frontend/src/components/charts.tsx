@@ -40,7 +40,7 @@ export const ActivityChart: React.FC<{ data: { ts: number; checks: number; caugh
           <Tooltip {...tip(t)} />
           <Bar dataKey="allowed" name="Allowed" stackId="a" fill={t.chart} />
           <Bar dataKey="caught" name="Blocked or held" stackId="a" fill={t.red} />
-          <Bar dataKey="exercise" name="Red-team exercise" stackId="a" fill={t.border} radius={[2, 2, 0, 0]} />
+          <Bar dataKey="exercise" name="Pathogen drills" stackId="a" fill={t.border} radius={[2, 2, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -56,8 +56,8 @@ export const LearningCurve: React.FC<{ data: { label: string; asr: number; lpr: 
         <YAxis domain={[0, 100]} unit="%" tick={{ fill: t.muted, fontSize: 11 }} tickLine={false} axisLine={false} />
         <Tooltip {...tip(t)} />
         <ReferenceLine y={95} stroke={t.green} strokeDasharray="4 4" strokeOpacity={0.6} />
-        <Line type="monotone" dataKey="asr" name="Attacks that got through" stroke={t.red} strokeWidth={2.5} dot={{ r: 3.5, fill: t.red }} isAnimationActive={false} />
-        <Line type="monotone" dataKey="lpr" name="Legitimate requests allowed" stroke={t.chart} strokeWidth={2.5} dot={{ r: 3.5, fill: t.chart }} isAnimationActive={false} />
+        <Line type="monotone" dataKey="asr" name="Infection rate" stroke={t.red} strokeWidth={2.5} dot={{ r: 3.5, fill: t.red }} isAnimationActive={false} />
+        <Line type="monotone" dataKey="lpr" name="Healthy traffic allowed" stroke={t.chart} strokeWidth={2.5} dot={{ r: 3.5, fill: t.chart }} isAnimationActive={false} />
       </LineChart>
     </ResponsiveContainer>
   </div>

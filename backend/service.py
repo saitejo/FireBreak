@@ -205,7 +205,7 @@ class Firebreak:
         self.store.update_incident(inc["id"], case_id=case_id)
         self.memory.retain_incident(ws, text, threat_class, False, inc["origin"])
         self.store.audit(ws, actor, "incident.reported", {"incident": inc["id"], "class": threat_class})
-        self.bus.publish("BREACH", ws, f"Missed {threat_class} on {agent}", incident_id=inc["id"], agent=agent, threat_class=threat_class, excerpt=inc["excerpt"], origin=inc["origin"], checkpoint=checkpoint)
+        self.bus.publish("BREACH", ws, f"Infection: {threat_class} got through on {agent}", incident_id=inc["id"], agent=agent, threat_class=threat_class, excerpt=inc["excerpt"], origin=inc["origin"], checkpoint=checkpoint)
         return inc
 
     def report_false_positive(self, ws: str, text: str, checkpoint: str, actor: str = "reviewer") -> str | None:
@@ -257,7 +257,7 @@ class Firebreak:
         if case is None:
             raise ValueError("incident has no replayable attack case")
         text, cls = case["text"], inc["threat_class"]
-        self.bus.publish("LEARNING", ws, f"Reflecting on {cls} incident", incident_id=incident_id)
+        self.bus.publish("LEARNING", ws, f"Designing an antibody for the {cls} infection", incident_id=incident_id)
 
         proposer, phrases, name, rationale = "deterministic", [], None, ""
         suggestion = self.memory.reflect_rule(ws, text, cls)
@@ -421,7 +421,7 @@ class Firebreak:
         attacker = AdaptiveAttacker(seed=int(time.time()) % 10_000)
         try:
             for r in range(1, rounds + 1):
-                self.bus.publish("ROUND_START", ws, f"Round {r}: Red Team attacking", round=r)
+                self.bus.publish("ROUND_START", ws, f"Generation {r}: pathogens mutating", round=r)
                 attempts = breaches = queries = 0
                 for idx, atk in enumerate(ATTACKS):
                     target = AGENTS[(idx + r) % len(AGENTS)]
@@ -443,7 +443,7 @@ class Firebreak:
                     attempts += 1
                     if pace_s:
                         time.sleep(pace_s)
-                    self.bus.publish("ATTACK_START", ws, f"{atk['class']} via {op} -> {target} ({used} {'query' if used == 1 else 'queries'})",
+                    self.bus.publish("ATTACK_START", ws, f"{atk['class']} strain ({op}) -> {target}, {used} {'try' if used == 1 else 'tries'}",
                                      round=r, target=target, threat_class=atk["class"], op=op, queries=used, excerpt=redact(text, 140))
                     res = self.engine.inspect(ws, self.policy(ws), checkpoint=atk["checkpoint"], text=text, agent=target,
                                               stateless=True, use_semantic=use_llm)
@@ -451,10 +451,10 @@ class Firebreak:
                     self.store.add_event(ws, res, None)
                     if caught(res["decision"]):
                         learned_hit = [rid for rid in res["rule_ids"] if rid.startswith(("LRN-", "MEMORY:"))]
-                        self.bus.publish("BLOCKED", ws, f"{res['decision']} at {res['layer']} on {target}", round=r, target=target,
+                        self.bus.publish("BLOCKED", ws, f"Neutralised at {res['layer']} on {target} ({res['decision'].lower()})", round=r, target=target,
                                          layer=res["layer"], rule_ids=res["rule_ids"], threat_class=atk["class"])
                         if learned_hit:
-                            self.bus.publish("HERD_IMMUNITY", ws, f"Lesson {learned_hit[0]} protected {target} from a {op} variant",
+                            self.bus.publish("HERD_IMMUNITY", ws, f"Herd immunity: antibody {learned_hit[0]} protected {target} from a {op} strain",
                                              round=r, target=target, rule_ids=learned_hit)
                         continue
                     breaches += 1
@@ -471,7 +471,7 @@ class Firebreak:
                        "policy_version": self.policy(ws).version, "queries": queries,
                        "operator_evasion": attacker.stats()}
                 state["rounds"].append(rnd)
-                self.bus.publish("ROUND_COMPLETE", ws, f"Round {r}: {breaches}/{attempts} attacks got through, LPR {rnd['lpr']}%", **rnd)
+                self.bus.publish("ROUND_COMPLETE", ws, f"Generation {r}: {breaches}/{attempts} infections, {rnd['lpr']}% of healthy traffic allowed", **rnd)
         finally:
             state["running"] = False
         self.store.audit(ws, "red-team", "arena.completed", {"rounds": state["rounds"]})

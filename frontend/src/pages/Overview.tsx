@@ -66,7 +66,7 @@ export const Overview: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           <dd>{o?.learned_active ?? 0}</dd>
         </div>
         <div>
-          <dt>Attacks getting through</dt>
+          <dt>Infection rate</dt>
           <dd>{last ? `${last.asr}%` : '—'}</dd>
         </div>
       </dl>

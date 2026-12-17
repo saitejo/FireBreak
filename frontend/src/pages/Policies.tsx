@@ -84,7 +84,7 @@ export const Policies: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           <h2>
             Learned rules <small className="muted">{active.length} live</small>
           </h2>
-          {active.length === 0 && <div className="empty">No learned rules yet. Teach Firebreak an attack or run a red-team exercise.</div>}
+          {active.length === 0 && <div className="empty">No learned rules yet. Teach Firebreak an attack or release pathogens in the Immune lab.</div>}
           <div className="mt-2">
             {active.map((r) => (
               <div key={r.id} className="row" style={{ alignItems: 'flex-start' }}>
