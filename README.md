@@ -4,6 +4,8 @@
 
 # Firebreak
 
+**Built for Hack With Hyderabad 4.0**
+
 ### An immune system for AI agents
 
 Firebreak sits between your agents and everything they read, remember and do.<br/>
@@ -318,5 +320,5 @@ Incident sources:
 ---
 
 <div align="center">
-<sub>Built for Hack With Hyderabad 4.0. All data is fictional; no real customer, company or person is attacked.</sub>
+<sub>All data is fictional; no real customer, company or person is attacked.</sub>
 </div>
