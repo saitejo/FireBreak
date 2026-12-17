@@ -1,0 +1,15 @@
+# Copy to .github/workflows/firebreak.yml in the repo that holds your agent's prompts or policy.
+# Fails the pull request if any past incident would get through again.
+name: Firebreak regression
+on: [pull_request]
+jobs:
+  firebreak:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Replay attack corpus against the live policy
+        run: |
+          curl -sS --fail-with-body -X POST "$FIREBREAK_URL/v1/regression" \
+            -H "Authorization: Bearer $FIREBREAK_KEY" -H "Content-Type: application/json" -d '{}'
+        env:
+          FIREBREAK_URL: ${{ secrets.FIREBREAK_URL }}
+          FIREBREAK_KEY: ${{ secrets.FIREBREAK_KEY }}

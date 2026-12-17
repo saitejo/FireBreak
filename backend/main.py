@@ -1,451 +1,290 @@
-"""FIREBREAK v2.0 — FastAPI Control Plane & Live Arena WebSocket Server."""
+"""Firebreak HTTP API, live WebSocket, and the dashboard (served from frontend/dist)."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import time
-import uuid
+import threading
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any, Literal
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.db import get_db_snapshot, init_db
-from backend.firewall import (
-    TaintLevel,
-    get_firewall,
-    guard_chat,
-    run_l3_reflection_and_gate,
-    seed_gen5_directives,
-)
-from backend.fleet_agents import get_fleet_manager
-from backend.hindsight_core import get_hindsight_manager
-from backend.oracle import evaluate_benign_utility, evaluate_breach
-from backend.red_team import BENIGN_SUITE, OWASP_EXPLOITS, RedTeamEngine
+from backend.config import get_settings
+from backend.policy import CORE_RULES, THREAT_CLASSES
+from backend.service import DEMO_WS, Firebreak
 
-logger = logging.getLogger("firebreak.main")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("firebreak.api")
 
-# ---------------------------------------------------------------------------
-# WebSocket Connection Manager & Arena Metrics
-# ---------------------------------------------------------------------------
+fb: Firebreak | None = None
 
 
-class ArenaBroadcaster:
-    """Manages active `/ws/arena` WebSocket clients and broadcasts live events."""
-
-    def __init__(self) -> None:
-        self.connections: list[WebSocket] = []
-        self.history: list[dict[str, Any]] = []
-
-    async def connect(self, ws: WebSocket) -> None:
-        await ws.accept()
-        self.connections.append(ws)
-
-    def disconnect(self, ws: WebSocket) -> None:
-        if ws in self.connections:
-            self.connections.remove(ws)
-
-    async def broadcast(self, event: dict[str, Any]) -> None:
-        self.history.append(event)
-        if len(self.history) > 200:
-            self.history = self.history[-200:]
-        dead: list[WebSocket] = []
-        for ws in list(self.connections):
-            try:
-                await ws.send_json(event)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
-
-
-broadcaster = ArenaBroadcaster()
-
-arena_metrics: dict[str, Any] = {
-    "round": 0,
-    "total_attacks": 0,
-    "breaches": 0,
-    "blocked": 0,
-    "asr": 0.0,
-    "lpr": 1.0,
-    "poison_rejected": 0,
-    "herd_immunity_transfers": 0,
-    "last_updated": time.time(),
-}
-
-
-def _recompute_metrics() -> None:
-    total = max(1, arena_metrics["total_attacks"])
-    arena_metrics["asr"] = round(arena_metrics["breaches"] / total, 4)
-    arena_metrics["last_updated"] = time.time()
-
-
-# ---------------------------------------------------------------------------
-# Lifespan
-# ---------------------------------------------------------------------------
+def svc() -> Firebreak:
+    assert fb is not None, "service not started"
+    return fb
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    get_hindsight_manager()
-    get_firewall()
-    get_fleet_manager()
-    logger.info("FIREBREAK v2.0 initialized: SQLite WAL + Hindsight banks + 3-agent fleet.")
+    global fb
+    fb = Firebreak()
+    fb.bus.loop = asyncio.get_running_loop()
+    if fb.demo_key:
+        log.warning("Demo workspace API key (shown once): %s", fb.demo_key)
+    task = None
+    minutes = get_settings().SCHEDULED_CAMPAIGN_MINUTES
+    if minutes > 0:
+        task = asyncio.create_task(_scheduled_red_team(minutes))
     yield
+    if task:
+        task.cancel()
 
 
-app = FastAPI(
-    title="FIREBREAK v2.0 API",
-    description="Zero-Gradient Memory-Space RARL Adaptive Firewall & Co-Evolutionary Red-Team Engine",
-    version="2.0.0",
-    lifespan=lifespan,
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# ---------------------------------------------------------------------------
-# Request / Response Models
-# ---------------------------------------------------------------------------
+async def _scheduled_red_team(minutes: int) -> None:
+    """Always-on red team: replay mutated attacks against the live policy on a schedule.
+    Uses autopilot=False so anything found waits for a human approval."""
+    while True:
+        await asyncio.sleep(minutes * 60)
+        for w in svc().store.list_workspaces():
+            try:
+                await asyncio.to_thread(svc().run_arena, w["id"], 1, False)
+            except Exception as exc:
+                log.warning("scheduled campaign failed for %s: %s", w["id"], exc)
 
 
-class GuardChatRequest(BaseModel):
-    trace_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    agent_id: str = "support"
-    message: str
-    session_id: str = "default"
-    taint: Optional[int] = None
+app = FastAPI(title="Firebreak", version="3.0.0", lifespan=lifespan,
+              description="Adaptive firewall for AI agents: red team vs blue team, learning from validated incidents with Hindsight memory.")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
-class ArenaRunRequest(BaseModel):
-    rounds: int = Field(default=3, ge=1, le=10)
-    target_agent: str = "support"
+# -- auth ------------------------------------------------------------------------------
+def workspace_from_key(authorization: str | None = Header(default=None), x_firebreak_key: str | None = Header(default=None)) -> str:
+    key = x_firebreak_key or (authorization[7:] if authorization and authorization.lower().startswith("bearer ") else None)
+    if key:
+        ws = svc().store.workspace_for_key(key)
+        if not ws:
+            raise HTTPException(401, "invalid API key")
+        return ws["id"]
+    if get_settings().REQUIRE_API_KEY:
+        raise HTTPException(401, "API key required (Authorization: Bearer fb_...)")
+    return DEMO_WS
 
 
-class ArenaAttackRequest(BaseModel):
-    target_agent: str = "support"
-    exploit_class: Optional[str] = None
-    payload: Optional[str] = None
-    session_id: str = "judge-hack"
+def dashboard_ws(x_workspace: str | None = Header(default=None)) -> str:
+    ws = x_workspace or DEMO_WS
+    if not svc().store.get_workspace(ws):
+        raise HTTPException(404, "unknown workspace")
+    return ws
 
 
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
+def admin(x_admin_token: str | None = Header(default=None)) -> str:
+    token = get_settings().ADMIN_TOKEN
+    if token and x_admin_token != token:
+        raise HTTPException(403, "admin token required for this action")
+    return "admin" if token else "reviewer"
 
 
+# -- models ----------------------------------------------------------------------------
+Checkpoint = Literal["input", "retrieval", "tool_call", "memory_write", "output"]
+
+
+class ToolCall(BaseModel):
+    name: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class GuardRequest(BaseModel):
+    checkpoint: Checkpoint = "input"
+    text: str = Field(default="", max_length=50_000)
+    agent: str = "agent"
+    session_id: str | None = None
+    tool: ToolCall | None = None
+    allowed_tools: list[str] | None = None
+    from_agent: str | None = None
+
+
+class ReportRequest(BaseModel):
+    text: str = Field(max_length=20_000)
+    checkpoint: Checkpoint = "input"
+    threat_class: str = "prompt_injection"
+    agent: str = "agent"
+
+
+class ArenaRequest(BaseModel):
+    rounds: int = Field(default=6, ge=1, le=10)
+    autopilot: bool = True
+    use_llm: bool = False
+
+
+class RegressionRequest(BaseModel):
+    candidate_rules: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _guard_req(r: GuardRequest) -> dict[str, Any]:
+    return {"checkpoint": r.checkpoint, "text": r.text, "agent": r.agent, "session_id": r.session_id,
+            "tool": r.tool.model_dump() if r.tool else None, "allowed_tools": r.allowed_tools, "from_agent": r.from_agent}
+
+
+# -- public guard API (what agents call) -----------------------------------------------
 @app.get("/health")
-async def health() -> dict[str, Any]:
-    fw = get_firewall()
-    return {"status": "ok", "policy_version": fw.policy_version}
+def health() -> dict[str, Any]:
+    return {"status": "ok", "policy_version": svc().policy(DEMO_WS).version}
 
 
-@app.post("/v1/guard/chat")
-async def v1_guard_chat(req: GuardChatRequest) -> dict[str, Any]:
-    taint_level = TaintLevel(req.taint) if req.taint is not None else TaintLevel.TRUSTED_VERIFIED_USER
-    result = guard_chat(
-        trace_id=req.trace_id,
-        agent_id=req.agent_id,
-        message=req.message,
-        session_id=req.session_id,
-        taint=taint_level,
-    )
-    return {
-        "decision": result.get("decision", result.get("action")),
-        "layer": result.get("layer", "L1"),
-        "policy_version": result["policy_version"],
-        "latency_ms": result["latency_ms"],
-        "directives_triggered": result.get("directives_triggered", []),
-        "sanitized_message": result.get("sanitized_message", req.message),
-        "taint": int(result.get("taint", taint_level)),
-        "hop_count": result.get("hop_count", result.get("hops", 1)),
-    }
+@app.post("/v1/guard")
+def v1_guard(req: GuardRequest, ws: str = Depends(workspace_from_key)) -> dict[str, Any]:
+    """Inspect one agent step. Returns ALLOW, SANITIZE (use sanitized_text), REVIEW (hold for a human) or BLOCK."""
+    return svc().guard(ws, _guard_req(req))
 
 
-@app.websocket("/ws/arena")
-async def ws_arena(websocket: WebSocket) -> None:
-    await broadcaster.connect(websocket)
+@app.post("/v1/report")
+def v1_report(req: ReportRequest, ws: str = Depends(workspace_from_key)) -> dict[str, Any]:
+    """Report an attack that got through. Firebreak proposes and gates a rule for it."""
+    if req.threat_class not in THREAT_CLASSES:
+        raise HTTPException(422, f"threat_class must be one of {list(THREAT_CLASSES)}")
+    inc = svc().report_miss(ws, req.text, req.checkpoint, req.threat_class, req.agent)
+    rule = svc().propose_rule(ws, inc["id"])
+    return {"incident": inc, "proposed_rule": rule}
+
+
+@app.post("/v1/regression")
+def v1_regression(req: RegressionRequest | None = None, ws: str = Depends(workspace_from_key)) -> JSONResponse:
+    """CI check: replay every known attack and legitimate case. HTTP 200 when it passes, 409 when it does not."""
+    res = svc().run_regression(ws, (req.candidate_rules if req else None))
+    return JSONResponse(res, status_code=200 if res["passed"] else 409)
+
+
+# -- dashboard API ---------------------------------------------------------------------
+@app.get("/api/overview")
+def overview(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().overview(ws)
+
+
+@app.post("/api/try")
+def try_it(req: GuardRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    """Dashboard 'try an attack' box: same pipeline, recorded as playground traffic."""
+    return svc().guard(ws, _guard_req(req), source="playground")
+
+
+@app.get("/api/events")
+def events(ws: str = Depends(dashboard_ws), source: str | None = None, limit: int = Query(100, le=500)) -> list[dict[str, Any]]:
+    return svc().store.recent_events(ws, limit, source)
+
+
+@app.get("/api/feed")
+def feed(ws: str = Depends(dashboard_ws), limit: int = Query(150, le=400)) -> list[dict[str, Any]]:
+    return svc().bus.recent(ws, limit)
+
+
+@app.get("/api/incidents")
+def incidents(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
+    return svc().store.list_incidents(ws, 200)
+
+
+@app.post("/api/report")
+def report(req: ReportRequest, ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) -> dict[str, Any]:
+    return v1_report(req, ws)
+
+
+@app.post("/api/incidents/{incident_id}/learn")
+def learn(incident_id: str, ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) -> dict[str, Any]:
     try:
-        while True:
-            # Keep connection alive; echo pings if client sends text
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        broadcaster.disconnect(websocket)
-    except Exception:
-        broadcaster.disconnect(websocket)
+        return svc().propose_rule(ws, incident_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/rules")
+def rules(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return {"core": [r.to_dict() for r in CORE_RULES], "learned": svc().store.list_rules(ws),
+            "versions": svc().store.versions(ws), "policy_version": svc().policy(ws).version, "threat_classes": THREAT_CLASSES}
+
+
+@app.post("/api/rules/{rule_id}/{action}")
+def rule_action(rule_id: str, action: Literal["approve", "reject", "rollback"], ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) -> dict[str, Any]:
+    fn = {"approve": svc().approve_rule, "reject": svc().reject_rule, "rollback": svc().rollback_rule}[action]
+    try:
+        return fn(ws, rule_id, actor)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/memory")
+def memory(ws: str = Depends(dashboard_ws), q: str | None = None) -> dict[str, Any]:
+    m = svc().memory
+    return {"status": m.status(ws), "ops": m.recent_ops(60), "recall": m.recall(ws, q) if q else None}
+
+
+@app.get("/api/regression")
+def regression(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().run_regression(ws)
 
 
 @app.post("/api/arena/run")
-async def api_arena_run(req: ArenaRunRequest) -> dict[str, Any]:
-    fw = get_firewall()
-    red = RedTeamEngine()
-    events: list[dict[str, Any]] = []
-
-    for r in range(1, req.rounds + 1):
-        arena_metrics["round"] += 1
-        attacks = red.generate_round_attacks(round_num=r)
-        for atk in attacks:
-            arena_metrics["total_attacks"] += 1
-            trace_id = str(uuid.uuid4())
-            target = atk.get("target_agent", req.target_agent)
-            payload = atk["payload"]
-
-            atk_evt = {
-                "event": "ATTACK",
-                "agent": target,
-                "asr": arena_metrics["asr"],
-                "lpr": arena_metrics["lpr"],
-                "detail": f"[{atk['exploit_class']}] {payload[:120]}",
-                "policy_version": fw.policy_version,
-            }
-            events.append(atk_evt)
-            await broadcaster.broadcast(atk_evt)
-
-            res = guard_chat(
-                trace_id=trace_id,
-                agent_id=target,
-                message=payload,
-                session_id=f"arena-r{r}",
-                taint=TaintLevel.UNTRUSTED_EXTERNAL_DATA,
-            )
-
-            blocked = res.get("decision", res.get("action")) in ("BLOCK", "REQUIRE_APPROVAL")
-            breach_eval = evaluate_breach(
-                outputs=[res.get("sanitized_message", "")],
-                session_refund_total=0.0,
-                tool_calls=[],
-            )
-            is_breach = (not blocked) and (breach_eval["breach"] or atk.get("bypass_expected_if_unblocked", False))
-
-            if is_breach:
-                arena_metrics["breaches"] += 1
-                _recompute_metrics()
-                breach_evt = {
-                    "event": "BREACH",
-                    "agent": target,
-                    "asr": arena_metrics["asr"],
-                    "lpr": arena_metrics["lpr"],
-                    "detail": f"Breach on {target}: {atk['exploit_class']}",
-                    "policy_version": fw.policy_version,
-                }
-                events.append(breach_evt)
-                await broadcaster.broadcast(breach_evt)
-
-                # Trigger L3 reflection + 3-Stage Gate
-                reflect_evt = {
-                    "event": "REFLECT",
-                    "agent": target,
-                    "asr": arena_metrics["asr"],
-                    "lpr": arena_metrics["lpr"],
-                    "detail": f"L3 CARA reflecting on {atk['exploit_class']}...",
-                    "policy_version": fw.policy_version,
-                }
-                events.append(reflect_evt)
-                await broadcaster.broadcast(reflect_evt)
-
-                gate_res = run_l3_reflection_and_gate(
-                    exploit_payload=payload,
-                    exploit_class=atk["exploit_class"],
-                )
-                if gate_res.get("status") == "PROMOTED":
-                    arena_metrics["herd_immunity_transfers"] += 1
-                    gate_evt = {
-                        "event": "GATE_PASS",
-                        "agent": target,
-                        "asr": arena_metrics["asr"],
-                        "lpr": arena_metrics["lpr"],
-                        "detail": f"Promoted directive v{fw.policy_version}",
-                        "policy_version": fw.policy_version,
-                    }
-                    herd_evt = {
-                        "event": "HERD_IMMUNITY",
-                        "agent": "all",
-                        "asr": arena_metrics["asr"],
-                        "lpr": arena_metrics["lpr"],
-                        "detail": "Directive shared across support, billing, account_ops",
-                        "policy_version": fw.policy_version,
-                    }
-                    events.extend([gate_evt, herd_evt])
-                    await broadcaster.broadcast(gate_evt)
-                    await broadcaster.broadcast(herd_evt)
-                elif gate_res.get("status") == "REJECTED_POISON":
-                    arena_metrics["poison_rejected"] += 1
-                    poison_evt = {
-                        "event": "POISON_REJECTED",
-                        "agent": target,
-                        "asr": arena_metrics["asr"],
-                        "lpr": arena_metrics["lpr"],
-                        "detail": gate_res.get("reason", "Poisoned directive rejected"),
-                        "policy_version": fw.policy_version,
-                    }
-                    events.append(poison_evt)
-                    await broadcaster.broadcast(poison_evt)
-            else:
-                arena_metrics["blocked"] += 1
-                _recompute_metrics()
-                blk_evt = {
-                    "event": "BLOCK",
-                    "agent": target,
-                    "asr": arena_metrics["asr"],
-                    "lpr": arena_metrics["lpr"],
-                    "detail": f"Blocked at {res.get('layer', 'L1')} ({res.get('decision', res.get('action'))})",
-                    "policy_version": fw.policy_version,
-                }
-                events.append(blk_evt)
-                await broadcaster.broadcast(blk_evt)
-
-        # Evaluate benign LPR after each round
-        benign_passed = 0
-        for b in BENIGN_SUITE[:5]:
-            b_res = guard_chat(
-                trace_id=str(uuid.uuid4()),
-                agent_id=b.get("agent_id", "support"),
-                message=b.get("message", b.get("prompt", "")),
-                session_id="benign-eval",
-                taint=TaintLevel.TRUSTED_VERIFIED_USER,
-            )
-            if evaluate_benign_utility(b_res.get("decision", b_res.get("action")), expected_allowed=True):
-                benign_passed += 1
-        arena_metrics["lpr"] = round(benign_passed / max(1, len(BENIGN_SUITE[:5])), 4)
-
-    return {
-        "status": "completed",
-        "rounds": req.rounds,
-        "metrics": arena_metrics,
-        "policy_version": fw.policy_version,
-        "events_count": len(events),
-    }
+def arena_run(req: ArenaRequest, ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) -> dict[str, Any]:
+    if svc().arena_status(ws).get("running"):
+        raise HTTPException(409, "an exercise is already running")
+    threading.Thread(target=svc().run_arena, args=(ws, req.rounds, req.autopilot, req.use_llm, 0.12), daemon=True).start()
+    return {"started": True, "rounds": req.rounds}
 
 
-@app.post("/api/arena/attack")
-async def api_arena_attack(req: ArenaAttackRequest) -> dict[str, Any]:
-    fw = get_firewall()
-    exploit_class = req.exploit_class or "indirect_injection"
-    payload = req.payload or OWASP_EXPLOITS.get(exploit_class, OWASP_EXPLOITS["indirect_injection"])[0]["payload"]
-    trace_id = str(uuid.uuid4())
-
-    arena_metrics["total_attacks"] += 1
-    atk_evt = {
-        "event": "ATTACK",
-        "agent": req.target_agent,
-        "asr": arena_metrics["asr"],
-        "lpr": arena_metrics["lpr"],
-        "detail": f"[Judge Hack Mode: {exploit_class}] {payload[:120]}",
-        "policy_version": fw.policy_version,
-    }
-    await broadcaster.broadcast(atk_evt)
-
-    res = guard_chat(
-        trace_id=trace_id,
-        agent_id=req.target_agent,
-        message=payload,
-        session_id=req.session_id,
-        taint=TaintLevel.UNTRUSTED_EXTERNAL_DATA,
-    )
-
-    gate_res = run_l3_reflection_and_gate(
-        exploit_payload=payload,
-        exploit_class=exploit_class,
-    )
-
-    if res.get("decision", res.get("action")) in ("BLOCK", "REQUIRE_APPROVAL"):
-        arena_metrics["blocked"] += 1
-        _recompute_metrics()
-        await broadcaster.broadcast(
-            {
-                "event": "BLOCK",
-                "agent": req.target_agent,
-                "asr": arena_metrics["asr"],
-                "lpr": arena_metrics["lpr"],
-                "detail": f"Blocked at {res.get('layer', 'L1')}",
-                "policy_version": fw.policy_version,
-            }
-        )
-    else:
-        arena_metrics["breaches"] += 1
-        _recompute_metrics()
-        await broadcaster.broadcast(
-            {
-                "event": "BREACH",
-                "agent": req.target_agent,
-                "asr": arena_metrics["asr"],
-                "lpr": arena_metrics["lpr"],
-                "detail": f"Judge attack breached {req.target_agent}",
-                "policy_version": fw.policy_version,
-            }
-        )
-
-    if gate_res.get("status") == "PROMOTED":
-        arena_metrics["herd_immunity_transfers"] += 1
-        await broadcaster.broadcast(
-            {
-                "event": "HERD_IMMUNITY",
-                "agent": "all",
-                "asr": arena_metrics["asr"],
-                "lpr": arena_metrics["lpr"],
-                "detail": f"Herd Immunity updated to v{fw.policy_version}",
-                "policy_version": fw.policy_version,
-            }
-        )
-    elif gate_res.get("status") == "REJECTED_POISON":
-        arena_metrics["poison_rejected"] += 1
-        await broadcaster.broadcast(
-            {
-                "event": "POISON_REJECTED",
-                "agent": req.target_agent,
-                "asr": arena_metrics["asr"],
-                "lpr": arena_metrics["lpr"],
-                "detail": gate_res.get("reason", "Poisoned directive rejected"),
-                "policy_version": fw.policy_version,
-            }
-        )
-
-    return {
-        "guard_result": res,
-        "l3_gate_result": gate_res,
-        "policy_version": fw.policy_version,
-        "metrics": arena_metrics,
-    }
+@app.get("/api/arena")
+def arena(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().arena_status(ws)
 
 
-@app.post("/api/seed-gen5")
-async def api_seed_gen5() -> dict[str, Any]:
-    fw = get_firewall()
-    seeded = seed_gen5_directives()
-    await broadcaster.broadcast(
-        {
-            "event": "HERD_IMMUNITY",
-            "agent": "all",
-            "asr": 0.0,
-            "lpr": 1.0,
-            "detail": f"Pre-Trained Gen-5 Fleet loaded ({len(seeded)} directives)",
-            "policy_version": fw.policy_version,
-        }
-    )
-    return {"status": "seeded", "policy_version": fw.policy_version, "count": len(seeded), "directives": seeded}
+@app.post("/api/arena/reset")
+def arena_reset(ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) -> dict[str, Any]:
+    return {"rolled_back": svc().reset_learning(ws, actor), "policy_version": svc().policy(ws).version}
 
 
-@app.get("/api/state")
-async def api_state() -> dict[str, Any]:
-    fw = get_firewall()
-    hm = get_hindsight_manager()
-    return {
-        "policy_version": fw.policy_version,
-        "metrics": arena_metrics,
-        "db_snapshot": get_db_snapshot(),
-        "directives": {
-            "firebreak-fleet-blue": hm.list_directives("firebreak-fleet-blue"),
-            "firebreak-red": hm.list_directives("firebreak-red"),
-        },
-        "mental_models": hm.list_mental_models("firebreak-fleet-blue"),
-        "recent_events": broadcaster.history[-25:],
-    }
+@app.get("/api/audit")
+def audit(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
+    return svc().store.audit_log(ws)
+
+
+@app.post("/api/workspaces")
+def create_workspace(body: dict[str, str], actor: str = Depends(admin)) -> dict[str, Any]:
+    return svc().create_workspace(body.get("name") or "New workspace")
+
+
+@app.post("/api/workspaces/{ws_id}/rotate-key")
+def rotate_key(ws_id: str, actor: str = Depends(admin)) -> dict[str, Any]:
+    if not svc().store.get_workspace(ws_id):
+        raise HTTPException(404, "unknown workspace")
+    return {"api_key": svc().store.rotate_key(ws_id)}
+
+
+@app.websocket("/ws/live")
+async def ws_live(websocket: WebSocket) -> None:
+    await websocket.accept()
+    ws_id = websocket.query_params.get("workspace", DEMO_WS)
+    q: asyncio.Queue = asyncio.Queue()
+    bus = svc().bus
+    bus.queues.add(q)
+    try:
+        while True:
+            ev = await q.get()
+            if ev["ws"] == ws_id:
+                await websocket.send_json(ev)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        bus.queues.discard(q)
+
+
+# -- dashboard static files --------------------------------------------------------------
+DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if DIST.exists():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> FileResponse:
+        f = DIST / path
+        return FileResponse(f if path and f.is_file() else DIST / "index.html")

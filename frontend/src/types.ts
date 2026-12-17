@@ -1,75 +1,152 @@
-export type AgentTarget = 'support' | 'billing' | 'ops';
-
+export type Decision = 'ALLOW' | 'SANITIZE' | 'REVIEW' | 'BLOCK';
+export type Checkpoint = 'input' | 'retrieval' | 'tool_call' | 'memory_write' | 'output';
 export type NodeStatus = 'idle' | 'active' | 'breach' | 'immune' | 'blocked';
 
-export type ArenaEventType =
-  | 'ATTACK_START'
-  | 'L1_BLOCK'
-  | 'L2_BLOCK'
-  | 'BREACH'
-  | 'L3_REFLECT'
-  | 'GATE_PASS'
-  | 'GATE_REJECT'
-  | 'HERD_IMMUNITY'
-  | 'ROUND_COMPLETE'
-  | 'GEN5_SEEDED'
-  | 'HINDSIGHT_EVENT';
-
-export interface ArenaEvent {
-  id: string;
-  type: ArenaEventType;
-  timestamp: string;
-  round?: number;
-  target?: AgentTarget;
-  exploitClass?: string;
-  message: string;
-  latencyMs?: number;
-  policyVersion?: number;
-  asr?: number;
-  lpr?: number;
-  details?: Record<string, unknown>;
+export interface Finding {
+  layer: string;
+  threat_class: string;
+  action: Decision;
+  rule_id: string;
+  detail: string;
+  evidence: string;
 }
+
+export interface GuardResult {
+  id: string;
+  decision: Decision;
+  threat_class: string | null;
+  threats: string[];
+  layer: string | null;
+  rule_ids: string[];
+  findings: Finding[];
+  layers: { layer: string; name: string; detail: string }[];
+  risk: number;
+  session_taint: string;
+  obfuscation: string[];
+  sanitized_text: string | null;
+  policy_version: number;
+  latency_ms: number;
+  excerpt: string;
+  checkpoint: Checkpoint;
+  agent: string;
+}
+
+export interface LiveEvent {
+  id: string;
+  type:
+    | 'DECISION'
+    | 'ROUND_START'
+    | 'ATTACK_START'
+    | 'BLOCKED'
+    | 'BREACH'
+    | 'LEARNING'
+    | 'GATE_PASS'
+    | 'GATE_REJECT'
+    | 'POLICY_CHANGE'
+    | 'HERD_IMMUNITY'
+    | 'ROUND_COMPLETE'
+    | 'MEMORY_OP';
+  ts: number;
+  message: string;
+  [key: string]: unknown;
+}
+
+export interface GateStage {
+  stage: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface Rule {
+  id: string;
+  name: string;
+  threat_class: string;
+  action: Decision;
+  patterns: string[];
+  checkpoints: string[];
+  source: 'core' | 'learned';
+  status: 'candidate' | 'active' | 'rejected' | 'rolled_back';
+  rationale: string;
+  incident_id: string | null;
+  version_added: number;
+  created_at: number;
+  proposer: string;
+  gate: {
+    passed: boolean;
+    stages: GateStage[];
+    generalisation: { caught: number; total: number };
+    false_positives: number;
+    attack_text: string;
+  } | null;
+  decided_by?: string | null;
+}
+
+export interface Round {
+  round: number;
+  attacks: number;
+  breaches: number;
+  asr: number;
+  lpr: number;
+  policy_version: number;
+}
+
+export interface Overview {
+  policy_version: number;
+  live_24h: {
+    total: number;
+    by_decision: Record<string, number>;
+    p50_ms: number;
+    p95_ms: number;
+    by_threat: Record<string, number>;
+  };
+  core_rules: number;
+  learned_active: number;
+  pending_approval: number;
+  open_incidents: number;
+  memory: { mode: string; banks: string[]; validated_lessons: number; red_observations: number };
+  integrations: { hindsight: string; groq: boolean; band: boolean; webhook: boolean };
+  arena: { running: boolean; rounds: Round[] };
+}
+
+export interface Incident {
+  id: string;
+  ts: number;
+  threat_class: string;
+  checkpoint: string;
+  agent: string;
+  excerpt: string;
+  status: string;
+  origin: string;
+  detected: number;
+  rule_id: string | null;
+}
+
+export interface Regression {
+  passed: boolean;
+  policy_version: number;
+  attacks: number;
+  benign: number;
+  detection_rate: number;
+  legit_pass_rate: number;
+  missed: { id: string; class: string; excerpt: string; origin: string }[];
+  false_positives: { id: string; excerpt: string }[];
+  by_class: Record<string, { total: number; caught: number }>;
+  duration_ms: number;
+}
+
+export const THREAT_LABELS: Record<string, string> = {
+  prompt_injection: 'Prompt injection',
+  indirect_injection: 'Indirect injection',
+  memory_poisoning: 'Memory poisoning',
+  tool_misuse: 'Tool misuse',
+  data_exfiltration: 'Data exfiltration',
+  multi_turn_manipulation: 'Multi-turn manipulation',
+  cross_agent_propagation: 'Cross-agent spread',
+};
 
 export interface EvolutionPoint {
   round: number;
   label: string;
-  asr: number; // Attack Success Rate (%)
-  lpr: number; // Benign Legitimate Pass Rate (%)
-}
-
-export type BankId = 'firebreak-red' | 'firebreak-fleet-blue';
-
-export interface HindsightEventItem {
-  id: string;
-  bank: BankId;
-  op: 'retain' | 'recall' | 'reflect';
-  timestamp: string;
-  summary: string;
-  latencyMs?: number;
-}
-
-export interface DirectiveItem {
-  id: string;
-  rule: string;
-  status: 'ACTIVE_FLEET' | 'REJECTED_POISON' | 'STAGING_TESTS';
-  policyVersion: number;
-  reason?: string;
-  createdAt: string;
-}
-
-export interface MentalModelDiff {
-  id: string;
-  bank: BankId;
-  version: number;
-  title: string;
-  before: string;
-  after: string;
-  timestamp: string;
-}
-
-export interface HindsightState {
-  policyVersion: number;
-  events: HindsightEventItem[];
-  directives: DirectiveItem[];
-  mentalModelDiffs: MentalModelDiff[];
+  asr: number;
+  lpr: number;
 }

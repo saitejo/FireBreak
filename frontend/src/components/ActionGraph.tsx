@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   ReactFlow,
   Background,
@@ -7,13 +7,14 @@ import {
   type Edge,
   Position,
   MarkerType,
+  useNodesState,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import type { AgentTarget, NodeStatus } from '../types';
+import type { NodeStatus } from '../types';
 
 interface ActionGraphProps {
   nodeStatuses: Record<string, NodeStatus>;
-  activeTarget: AgentTarget | null;
+  activeTarget: string | null;
   lastEventLabel: string;
 }
 
@@ -57,18 +58,23 @@ export const ActionGraph: React.FC<ActionGraphProps> = ({
   activeTarget,
   lastEventLabel,
 }) => {
-  const nodes: Node[] = useMemo(
+  const computed: Node[] = useMemo(
     () => [
-      makeNode('ingress', 'Ingress / Ticket', 'Data Plane', 20, 125, nodeStatuses.ingress ?? 'idle'),
-      makeNode('gate', 'L1 / L2 Firewall', 'Spotlighting + TEMPR', 210, 125, nodeStatuses.gate ?? 'idle'),
-      makeNode('support', 'Support Agent', 'Band AI Teller A', 410, 40, nodeStatuses.support ?? 'idle'),
-      makeNode('band', 'Band AI', '#firebreak-arena', 410, 130, nodeStatuses.band ?? 'idle'),
-      makeNode('billing', 'Billing Agent', 'Band AI Teller B', 610, 40, nodeStatuses.billing ?? 'idle'),
-      makeNode('ops', 'Account Ops', 'Band AI Teller C', 610, 210, nodeStatuses.ops ?? 'idle'),
-      makeNode('db', 'SQLite + Canary', 'Deterministic Oracle', 810, 125, nodeStatuses.db ?? 'idle'),
+      makeNode('ingress', 'Prompts, docs, emails', 'Red Team / untrusted input', 20, 125, nodeStatuses.ingress ?? 'idle'),
+      makeNode('gate', 'Firebreak Guard', 'L0 decode · L1 rules · L2 memory', 220, 125, nodeStatuses.gate ?? 'idle'),
+      makeNode('support', 'Support Agent', 'Blue fleet', 440, 30, nodeStatuses.support ?? 'idle'),
+      makeNode('band', 'Hindsight + Band AI', 'Shared lessons · alerts', 440, 125, nodeStatuses.band ?? 'idle'),
+      makeNode('billing', 'Billing Agent', 'Blue fleet', 660, 30, nodeStatuses.billing ?? 'idle'),
+      makeNode('ops', 'Ops Agent', 'Blue fleet', 660, 220, nodeStatuses.ops ?? 'idle'),
+      makeNode('db', 'Tools, memory, data', 'What attackers want', 870, 125, nodeStatuses.db ?? 'idle'),
     ],
     [nodeStatuses]
   );
+  // Controlled nodes need onNodesChange so React Flow can store their measured size.
+  const [nodes, setNodes, onNodesChange] = useNodesState(computed);
+  useEffect(() => {
+    setNodes((prev) => computed.map((n) => ({ ...n, measured: prev.find((p) => p.id === n.id)?.measured })));
+  }, [computed, setNodes]);
 
   const edges: Edge[] = useMemo(() => {
     const isBreach = nodeStatuses.db === 'breach';
@@ -142,6 +148,7 @@ export const ActionGraph: React.FC<ActionGraphProps> = ({
       </div>
       <ReactFlow
         nodes={nodes}
+        onNodesChange={onNodesChange}
         edges={edges}
         fitView
         proOptions={{ hideAttribution: true }}

@@ -21,20 +21,20 @@ export const EvolutionCurve: React.FC<EvolutionCurveProps> = ({ data }) => {
       <div className="flex items-center justify-between mb-3">
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Zero-Gradient RARL Co-Evolution Curve
+            Learning curve: Red Team vs Blue Team
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Attack Success Rate (ASR) vs. Benign Legitimate Pass Rate (LPR &ge; 95%)
+            Share of attacks that got through each round vs. share of legitimate requests still allowed
           </p>
         </div>
         <div className="flex items-center gap-4 text-xs">
           <span className="flex items-center gap-1.5 text-rose-400 font-medium">
             <span className="h-2 w-2 rounded-full bg-rose-500" />
-            ASR (%)
+            Attacks through (%)
           </span>
           <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            Benign LPR (%)
+            Legit allowed (%)
           </span>
         </div>
       </div>

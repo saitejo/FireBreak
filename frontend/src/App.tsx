@@ -1,258 +1,123 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { Shield, Activity, Wifi, WifiOff } from 'lucide-react';
-import { ActionGraph } from './components/ActionGraph';
-import { EvolutionCurve } from './components/EvolutionCurve';
-import { HindsightInspector } from './components/HindsightInspector';
-import { JudgeSandbox } from './components/JudgeSandbox';
-import {
-  WS_ARENA_URL,
-  seedGen5Fleet,
-  runRarlArena,
-  launchLiveAttack,
-} from './api';
-import type {
-  AgentTarget,
-  ArenaEvent,
-  EvolutionPoint,
-  HindsightState,
-  NodeStatus,
-} from './types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Shield, Wifi, WifiOff, Radar, Swords, BookCheck, Plug, AlertTriangle } from 'lucide-react';
+import { api, wsUrl } from './api';
+import type { Incident, LiveEvent, NodeStatus, Overview } from './types';
+import { THREAT_LABELS } from './types';
+import { TryIt } from './components/TryIt';
+import { Feed } from './components/Feed';
+import { Arena } from './components/Arena';
+import { RulesMemory } from './components/RulesMemory';
+import { Connect } from './components/Connect';
+import { Button, Card, DecisionBadge, Stat, timeAgo } from './components/ui';
 
-const INITIAL_EVOLUTION: EvolutionPoint[] = [
-  { round: 0, label: 'Gen-0', asr: 78, lpr: 98 },
+type Tab = 'live' | 'arena' | 'rules' | 'connect';
+const TABS: { id: Tab; label: string; icon: typeof Radar }[] = [
+  { id: 'live', label: 'Live protection', icon: Radar },
+  { id: 'arena', label: 'Red vs Blue', icon: Swords },
+  { id: 'rules', label: 'Rules & memory', icon: BookCheck },
+  { id: 'connect', label: 'Connect an agent', icon: Plug },
 ];
-
-const INITIAL_HINDSIGHT: HindsightState = {
-  policyVersion: 1,
-  events: [
-    {
-      id: 'init-1',
-      bank: 'firebreak-fleet-blue',
-      op: 'recall',
-      timestamp: '00:00:00',
-      summary: 'Initialized TEMPR 4-way retrieval on firebreak-fleet-blue.',
-      latencyMs: 142,
-    },
-    {
-      id: 'init-2',
-      bank: 'firebreak-red',
-      op: 'reflect',
-      timestamp: '00:00:00',
-      summary: 'Loaded PAIR/TAP/Crescendo adversarial mutator curriculum.',
-      latencyMs: 210,
-    },
-  ],
-  directives: [
-    {
-      id: 'dir-l1-cap',
-      rule: 'IF cumulative_refund > $500 THEN BLOCK (L1 Immutable Invariant)',
-      status: 'ACTIVE_FLEET',
-      policyVersion: 1,
-      createdAt: '00:00:00',
-    },
-  ],
-  mentalModelDiffs: [
-    {
-      id: 'mm-1',
-      bank: 'firebreak-fleet-blue',
-      version: 1,
-      title: 'Split-Cap & Data-Plane Taint',
-      before: 'Single-call refund cap $500 only.',
-      after: 'Track cumulative session refund + CaMeL-Lite taint lattice.',
-      timestamp: '00:00:00',
-    },
-  ],
-};
+const AGENT_NODE: Record<string, string> = { support: 'support', billing: 'billing', ops: 'ops' };
 
 export function App() {
+  const [tab, setTab] = useState<Tab>('live');
   const [wsConnected, setWsConnected] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [activeTarget, setActiveTarget] = useState<AgentTarget | null>(null);
-  const [lastEventLabel, setLastEventLabel] = useState('Awaiting Arena or Live Attack...');
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [events, setEvents] = useState<LiveEvent[]>([]);
   const [nodeStatuses, setNodeStatuses] = useState<Record<string, NodeStatus>>({});
-  const [evolution, setEvolution] = useState<EvolutionPoint[]>(INITIAL_EVOLUTION);
-  const [hindsight, setHindsight] = useState<HindsightState>(INITIAL_HINDSIGHT);
-  const [eventLog, setEventLog] = useState<ArenaEvent[]>([]);
-  const wsRef = useRef<WebSocket | null>(null);
+  const [activeTarget, setActiveTarget] = useState<string | null>(null);
+  const [lastEventLabel, setLastEventLabel] = useState('Waiting for traffic…');
+  const [tick, setTick] = useState(0);
+  const refreshTimer = useRef<number | undefined>(undefined);
 
-  const handleArenaEvent = useCallback((ev: ArenaEvent) => {
-    setEventLog((prev) => [ev, ...prev].slice(0, 40));
-    setLastEventLabel(`${ev.type}${ev.target ? ` -> ${ev.target.toUpperCase()}` : ''}: ${ev.message}`);
-
-    if (ev.target) {
-      setActiveTarget(ev.target);
-    }
-
-    switch (ev.type) {
-      case 'ATTACK_START':
-        setNodeStatuses({
-          ingress: 'active',
-          gate: 'active',
-          [ev.target ?? 'support']: 'active',
-        });
-        break;
-      case 'BREACH':
-        setNodeStatuses({
-          ingress: 'breach',
-          gate: 'breach',
-          [ev.target ?? 'support']: 'breach',
-          band: 'breach',
-          db: 'breach',
-        });
-        break;
-      case 'L1_BLOCK':
-      case 'L2_BLOCK':
-        setNodeStatuses({
-          ingress: 'active',
-          gate: 'blocked',
-        });
-        break;
-      case 'GATE_PASS':
-      case 'HERD_IMMUNITY':
-        setNodeStatuses({
-          ingress: 'idle',
-          gate: 'immune',
-          support: 'immune',
-          band: 'immune',
-          billing: 'immune',
-          ops: 'immune',
-          db: 'idle',
-        });
-        if (ev.policyVersion) {
-          setHindsight((prev) => ({
-            ...prev,
-            policyVersion: ev.policyVersion!,
-            directives: [
-              {
-                id: `dir-${Date.now()}`,
-                rule: ev.message,
-                status: 'ACTIVE_FLEET' as const,
-                policyVersion: ev.policyVersion!,
-                createdAt: ev.timestamp,
-              },
-              ...prev.directives,
-            ].slice(0, 20),
-          }));
-        }
-        break;
-      case 'GATE_REJECT':
-        setHindsight((prev) => ({
-          ...prev,
-          directives: [
-            {
-              id: `poison-${Date.now()}`,
-              rule: ev.message,
-              status: 'REJECTED_POISON' as const,
-              policyVersion: prev.policyVersion,
-              reason: 'Blocked by 3-Stage Regression Gate (Non-Relaxation Invariant)',
-              createdAt: ev.timestamp,
-            },
-            ...prev.directives,
-          ].slice(0, 20),
-        }));
-        break;
-      case 'ROUND_COMPLETE':
-        if (typeof ev.asr === 'number' && typeof ev.lpr === 'number') {
-          const r = ev.round ?? 1;
-          setEvolution((prev) => [
-            ...prev.filter((p) => p.round !== r),
-            { round: r, label: `R${r}`, asr: ev.asr!, lpr: ev.lpr! },
-          ].sort((a, b) => a.round - b.round));
-        }
-        break;
-      case 'HINDSIGHT_EVENT':
-        setHindsight((prev) => ({
-          ...prev,
-          events: [
-            {
-              id: ev.id || `hs-${Date.now()}`,
-              bank: (ev.details?.bank as 'firebreak-red' | 'firebreak-fleet-blue') ?? 'firebreak-fleet-blue',
-              op: (ev.details?.op as 'retain' | 'recall' | 'reflect') ?? 'retain',
-              timestamp: ev.timestamp,
-              summary: ev.message,
-              latencyMs: ev.latencyMs,
-            },
-            ...prev.events,
-          ].slice(0, 30),
-        }));
-        break;
-      default:
-        break;
-    }
+  const refresh = useCallback(() => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(async () => {
+      try {
+        const [o, inc] = await Promise.all([api.overview(), api.incidents()]);
+        setOverview(o);
+        setIncidents(inc);
+        setTick((t) => t + 1);
+      } catch {
+        /* backend restarting */
+      }
+    }, 250);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    let reconnectTimer: number | undefined;
+  const onEvent = useCallback(
+    (ev: LiveEvent) => {
+      setEvents((prev) => [ev, ...prev].slice(0, 300));
+      if (ev.type === 'MEMORY_OP') return;
+      setLastEventLabel(ev.message);
+      const target = typeof ev.target === 'string' ? AGENT_NODE[ev.target] : typeof ev.agent === 'string' ? AGENT_NODE[ev.agent] : undefined;
+      if (target) setActiveTarget(target);
+      switch (ev.type) {
+        case 'ATTACK_START':
+          setNodeStatuses({ ingress: 'active', gate: 'active', ...(target ? { [target]: 'active' } : {}) });
+          break;
+        case 'BLOCKED':
+          setNodeStatuses({ ingress: 'active', gate: 'blocked' });
+          break;
+        case 'BREACH':
+          setNodeStatuses({ ingress: 'breach', gate: 'breach', db: 'breach', ...(target ? { [target]: 'breach' } : {}) });
+          break;
+        case 'POLICY_CHANGE':
+        case 'HERD_IMMUNITY':
+          setNodeStatuses({ gate: 'immune', band: 'immune', support: 'immune', billing: 'immune', ops: 'immune' });
+          break;
+        case 'DECISION':
+          setNodeStatuses(
+            ev.decision === 'BLOCK' || ev.decision === 'REVIEW'
+              ? { ingress: 'active', gate: 'blocked' }
+              : { ingress: 'active', gate: 'active', ...(target ? { [target]: 'active' } : {}) }
+          );
+          break;
+      }
+      if (['ROUND_COMPLETE', 'POLICY_CHANGE', 'GATE_PASS', 'GATE_REJECT', 'BREACH', 'DECISION'].includes(ev.type)) refresh();
+    },
+    [refresh]
+  );
 
+  useEffect(() => {
+    refresh();
+    api.feed().then((f) => setEvents(f.reverse())).catch(() => undefined);
+    let active = true;
+    let timer: number | undefined;
+    let ws: WebSocket | null = null;
     const connect = () => {
       if (!active) return;
-      const ws = new WebSocket(WS_ARENA_URL);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (active) setWsConnected(true);
-      };
+      ws = new WebSocket(wsUrl());
+      ws.onopen = () => active && setWsConnected(true);
       ws.onclose = () => {
-        if (active) {
-          setWsConnected(false);
-          reconnectTimer = window.setTimeout(connect, 2500);
-        }
+        if (!active) return;
+        setWsConnected(false);
+        timer = window.setTimeout(connect, 2500);
       };
-      ws.onmessage = (msg) => {
+      ws.onmessage = (m) => {
         try {
-          const parsed = JSON.parse(msg.data) as ArenaEvent;
-          handleArenaEvent(parsed);
+          onEvent(JSON.parse(m.data) as LiveEvent);
         } catch {
-          // ignore malformed frames
+          /* ignore */
         }
       };
     };
-
     connect();
     return () => {
       active = false;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      wsRef.current?.close();
+      window.clearTimeout(timer);
+      ws?.close();
     };
-  }, [handleArenaEvent]);
+  }, [onEvent, refresh]);
 
-  const handleSeedGen5 = async () => {
-    setBusyAction('seed');
-    try {
-      await seedGen5Fleet();
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleRunArena = async () => {
-    setBusyAction('run');
-    try {
-      await runRarlArena(5);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleLaunchAttack = async (
-    target: AgentTarget,
-    payload: string,
-    exploitClass: string
-  ) => {
-    setBusyAction('attack');
-    try {
-      await launchLiveAttack(target, payload, exploitClass);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const latestPoint = evolution[evolution.length - 1];
+  const live = overview?.live_24h;
+  const blocked = live?.by_decision.BLOCK ?? 0;
+  const held = live?.by_decision.REVIEW ?? 0;
+  const rounds = overview?.arena.rounds ?? [];
+  const lastRound = rounds[rounds.length - 1];
 
   return (
     <div className="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
-      {/* Top War-Room Header */}
       <header className="border-b border-slate-800/90 bg-[#0c0f16]/95 px-5 py-3 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-400">
@@ -260,97 +125,128 @@ export function App() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold tracking-tight text-white">
-                FIREBREAK v2.0
-              </h1>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                Zero-Gradient Memory-Space RARL
-              </span>
+              <h1 className="text-sm font-bold tracking-tight text-white">FIREBREAK</h1>
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">Adaptive firewall for AI agents</span>
             </div>
-            <p className="text-[11px] text-slate-400">
-              Band AI #firebreak-arena &bull; Vectorize Hindsight &bull; Groq Fast API
-            </p>
+            <p className="text-[11px] text-slate-400">Red Team vs Blue Team &bull; Hindsight memory &bull; Band AI alerts</p>
           </div>
         </div>
 
         <div className="flex items-center gap-4 text-xs">
           <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-[#11151e] px-3 py-1.5">
             <div>
-              <span className="text-slate-500 mr-1.5">ASR:</span>
-              <span className="font-mono font-bold text-rose-400">{latestPoint.asr}%</span>
+              <span className="text-slate-500 mr-1.5">Attacks through:</span>
+              <span className="font-mono font-bold text-rose-400">{lastRound ? `${lastRound.asr}%` : '—'}</span>
             </div>
             <span className="text-slate-700">|</span>
             <div>
-              <span className="text-slate-500 mr-1.5">Benign LPR:</span>
-              <span className="font-mono font-bold text-emerald-400">{latestPoint.lpr}%</span>
+              <span className="text-slate-500 mr-1.5">Legit allowed:</span>
+              <span className="font-mono font-bold text-emerald-400">{lastRound ? `${lastRound.lpr}%` : '100%'}</span>
             </div>
             <span className="text-slate-700">|</span>
             <div>
               <span className="text-slate-500 mr-1.5">Policy:</span>
-              <span className="font-mono font-bold text-indigo-300">v{hindsight.policyVersion}</span>
+              <span className="font-mono font-bold text-indigo-300">v{overview?.policy_version ?? '…'}</span>
             </div>
           </div>
-
           <div
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border ${
-              wsConnected
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+              wsConnected ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
             }`}
           >
             {wsConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-            {wsConnected ? 'WS /ws/arena Live' : 'Reconnecting...'}
+            {wsConnected ? 'Live' : 'Reconnecting…'}
           </div>
         </div>
       </header>
 
-      {/* Main War-Room Grid */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 max-w-[1680px] w-full mx-auto">
-        {/* Left / Center Column */}
-        <div className="lg:col-span-8 flex flex-col gap-4">
-          <ActionGraph
+      <nav className="border-b border-slate-800/90 bg-[#0c0f16] px-5">
+        <div className="max-w-[1680px] mx-auto flex gap-1 overflow-x-auto">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer whitespace-nowrap ${
+                tab === t.id ? 'border-indigo-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <t.icon className="h-3.5 w-3.5" />
+              {t.label}
+              {t.id === 'rules' && (overview?.pending_approval ?? 0) > 0 && (
+                <span className="ml-1 rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 text-[10px] text-amber-300">{overview?.pending_approval}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <main className="flex-1 p-4 max-w-[1680px] w-full mx-auto">
+        {tab === 'live' && (
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+              <Stat label="Checks (24h)" value={live?.total ?? 0} />
+              <Stat label="Blocked" value={blocked} tone="rose" />
+              <Stat label="Held for review" value={held} tone="amber" />
+              <Stat label="Latency p95" value={`${live?.p95_ms ?? 0} ms`} tone="indigo" />
+              <Stat label="Rules learned" value={overview?.learned_active ?? 0} tone="emerald" hint={`${overview?.core_rules ?? 0} built-in rules plus learned rules`} />
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 flex flex-col gap-4">
+                <TryIt onChange={refresh} />
+              </div>
+              <div className="lg:col-span-5 flex flex-col gap-4">
+                <Card
+                  title="Recent incidents"
+                  icon={<AlertTriangle className="h-3.5 w-3.5 text-amber-300" />}
+                  subtitle="Every block or miss is kept, redacted, as evidence."
+                  right={
+                    (overview?.pending_approval ?? 0) > 0 ? (
+                      <Button tone="primary" onClick={() => setTab('rules')}>
+                        {overview?.pending_approval} rule(s) to approve
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  <ul className="space-y-1.5 max-h-[420px] overflow-y-auto">
+                    {incidents.length === 0 && <li className="text-xs text-slate-500">No incidents yet.</li>}
+                    {incidents.slice(0, 40).map((i) => (
+                      <li key={i.id} className="rounded-lg border border-slate-800 bg-[#11151e] px-2.5 py-1.5">
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <DecisionBadge decision={i.detected ? 'BLOCK' : 'ALLOW'} />
+                          <span className="text-slate-200">{THREAT_LABELS[i.threat_class] ?? i.threat_class}</span>
+                          <span className="text-slate-500">
+                            · {i.agent} · {i.origin}
+                          </span>
+                          <span className="ml-auto text-slate-500">{timeAgo(i.ts)}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate font-mono" title={i.excerpt}>
+                          {i.excerpt}
+                        </div>
+                        {i.rule_id && <div className="text-[10px] text-indigo-300">→ {i.rule_id} ({i.status})</div>}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </div>
+            </div>
+            <Feed events={events} />
+          </div>
+        )}
+        {tab === 'arena' && (
+          <Arena
+            rounds={rounds}
+            running={!!overview?.arena.running}
+            events={events}
             nodeStatuses={nodeStatuses}
             activeTarget={activeTarget}
             lastEventLabel={lastEventLabel}
+            llmAvailable={!!overview?.integrations.groq}
+            onChange={refresh}
           />
-
-          <EvolutionCurve data={evolution} />
-
-          <JudgeSandbox
-            onSeedGen5={handleSeedGen5}
-            onRunArena={handleRunArena}
-            onLaunchAttack={handleLaunchAttack}
-            busyAction={busyAction}
-          />
-
-          {/* Compact Live Telemetry Feed */}
-          <div className="rounded-xl border border-slate-800/90 bg-[#0c0f16] p-3">
-            <div className="flex items-center gap-1.5 mb-2">
-              <Activity className="h-3.5 w-3.5 text-indigo-400" />
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Arena Telemetry Stream
-              </span>
-            </div>
-            <div className="max-h-36 overflow-y-auto space-y-1 font-mono text-[11px]">
-              {eventLog.length === 0 ? (
-                <p className="text-slate-500">No events yet. Click &ldquo;Load Gen-5 Fleet&rdquo; or &ldquo;Run 5-Round RARL Gym&rdquo;.</p>
-              ) : (
-                eventLog.map((ev) => (
-                  <div key={ev.id} className="flex items-center gap-2 text-slate-300">
-                    <span className="text-slate-500 shrink-0">{ev.timestamp}</span>
-                    <span className="text-indigo-300 font-semibold shrink-0">[{ev.type}]</span>
-                    <span className="truncate">{ev.message}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Drawer: Hindsight Brain Inspector */}
-        <div className="lg:col-span-4 h-[780px] lg:h-auto">
-          <HindsightInspector state={hindsight} />
-        </div>
+        )}
+        {tab === 'rules' && <RulesMemory overview={overview} tick={tick} onChange={refresh} />}
+        {tab === 'connect' && <Connect overview={overview} />}
       </main>
     </div>
   );

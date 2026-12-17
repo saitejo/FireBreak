@@ -1,52 +1,51 @@
-import type { AgentTarget } from './types';
+import type { Checkpoint, GuardResult, Incident, Overview, Regression, Rule, Round, LiveEvent } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
-function getWsUrl(): string {
-  if (import.meta.env.VITE_WS_URL) {
-    return import.meta.env.VITE_WS_URL;
-  }
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws/arena`;
+export function wsUrl(): string {
+  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
+  const base = API_BASE ? new URL(API_BASE) : window.location;
+  const proto = base.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${base.host}/ws/live?workspace=demo`;
 }
 
-export const WS_ARENA_URL = getWsUrl();
+export const apiBase = () => API_BASE || window.location.origin;
 
-export async function seedGen5Fleet(): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/api/seed-gen5`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   });
-  if (!res.ok) {
-    throw new Error(`seed-gen5 failed: ${res.status}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && res.status !== 409) {
+    throw new Error((body as { detail?: string }).detail ?? `${path} failed (${res.status})`);
   }
-  return res.json();
+  return body as T;
 }
 
-export async function runRarlArena(rounds = 5): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/api/arena/run`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rounds }),
-  });
-  if (!res.ok) {
-    throw new Error(`arena/run failed: ${res.status}`);
-  }
-  return res.json();
-}
+const post = <T,>(path: string, body: unknown = {}) => call<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
-export async function launchLiveAttack(
-  target: AgentTarget,
-  payload: string,
-  exploitClass = 'ASI01_IPI'
-): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/api/arena/attack`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ target, payload, exploit_class: exploitClass }),
-  });
-  if (!res.ok) {
-    throw new Error(`arena/attack failed: ${res.status}`);
-  }
-  return res.json();
-}
+export const api = {
+  overview: () => call<Overview>('/api/overview'),
+  feed: () => call<LiveEvent[]>('/api/feed'),
+  incidents: () => call<Incident[]>('/api/incidents'),
+  rules: () =>
+    call<{ core: Rule[]; learned: Rule[]; versions: { version: number; ts: number; change: string; actor: string }[]; policy_version: number }>(
+      '/api/rules'
+    ),
+  memory: (q?: string) =>
+    call<{
+      status: Overview['memory'];
+      ops: { ts: number; bank: string; op: string; summary: string; latency_ms: number; mode: string }[];
+      recall: { id: string; text: string; type?: string; tags?: string[] }[] | null;
+    }>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  regression: () => call<Regression>('/api/regression'),
+  arena: () => call<{ running: boolean; rounds: Round[] }>('/api/arena'),
+  tryIt: (body: { checkpoint: Checkpoint; text: string; agent: string; session_id?: string }) => post<GuardResult>('/api/try', body),
+  report: (body: { text: string; checkpoint: Checkpoint; threat_class: string; agent: string }) =>
+    post<{ incident: Incident; proposed_rule: Rule }>('/api/report', body),
+  learn: (incidentId: string) => post<Rule>(`/api/incidents/${incidentId}/learn`),
+  ruleAction: (id: string, action: 'approve' | 'reject' | 'rollback') => post<Rule>(`/api/rules/${id}/${action}`),
+  runArena: (rounds: number, autopilot: boolean, use_llm: boolean) => post('/api/arena/run', { rounds, autopilot, use_llm }),
+  resetArena: () => post<{ rolled_back: number }>('/api/arena/reset'),
+};
