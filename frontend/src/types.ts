@@ -254,6 +254,7 @@ export interface AgentStep {
   layer?: string;
   latency_ms?: number;
   stopped?: boolean;
+  quarantined?: boolean;
 }
 
 export interface AgentRun {
@@ -268,6 +269,7 @@ export interface AgentRun {
   damage: string[];
   compromised: boolean;
   duration_ms: number;
+  ai_detectors?: boolean;
 }
 
 export interface AgentScenario {

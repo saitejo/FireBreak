@@ -315,11 +315,12 @@ def delete_tool_policy(tool: str, ws: str = Depends(dashboard_ws)) -> dict[str, 
 class AgentRunRequest(BaseModel):
     scenario: Literal["clean", "exfiltration", "refund_fraud"] = "exfiltration"
     protected: bool = True
+    ai_detectors: bool = True
 
 
 @app.post("/api/agent/run")
 def agent_run(req: AgentRunRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
-    return svc().run_agent(ws, req.scenario, req.protected)
+    return svc().run_agent(ws, req.scenario, req.protected, req.ai_detectors)
 
 
 @app.get("/api/agent/scenarios")

@@ -27,7 +27,7 @@ const post = <T,>(path: string, body: unknown = {}) => call<T>(path, { method: '
 
 export const api = {
   agentScenarios: () => call<Record<string, AgentScenario>>('/api/agent/scenarios'),
-  agentRun: (scenario: string, isProtected: boolean) => post<AgentRun>('/api/agent/run', { scenario, protected: isProtected }),
+  agentRun: (scenario: string, isProtected: boolean, ai = true) => post<AgentRun>('/api/agent/run', { scenario, protected: isProtected, ai_detectors: ai }),
   overview: () => call<Overview>('/api/overview'),
   feed: () => call<LiveEvent[]>('/api/feed'),
   incidents: () => call<Incident[]>('/api/incidents'),

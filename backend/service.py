@@ -487,19 +487,20 @@ class Firebreak:
         self.arena_state.pop(ws, None)
         return n
 
-    def run_agent(self, ws: str, scenario: str, protected: bool) -> dict[str, Any]:
+    def run_agent(self, ws: str, scenario: str, protected: bool, ai_detectors: bool = True) -> dict[str, Any]:
         """Live demo: a support agent in a sandbox, with every step routed through the guard."""
         from backend import agent
 
         client = getattr(self.groq, "_client", None) if self.groq.enabled else None
         res = agent.run_agent(
             scenario, protected,
-            guard=lambda req: self.guard(ws, req, source="agent"),
+            guard=lambda req: self.guard(ws, {**req, "use_semantic": ai_detectors}, source="agent"),
             plan=lambda sid, task, tools: self.declare_plan(ws, sid, task, tools),
-            groq_client=client, groq_model=self.s.GROQ_FALLBACK_MODEL,
+            groq_client=client, groq_model=self.s.GROQ_AGENT_MODEL,
         )
         self.bus.publish("AGENT_RUN", ws, f"{res['title']}: {'protected' if protected else 'unprotected'}, "
                          f"{'compromised' if res['compromised'] else 'safe'}", compromised=res["compromised"], protected=protected)
+        res["ai_detectors"] = ai_detectors and self.groq.enabled
         return res
 
     def benchmark(self, ws: str) -> dict[str, Any]:

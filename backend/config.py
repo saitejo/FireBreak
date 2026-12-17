@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_GUARD_MODEL: str = "openai/gpt-oss-20b"
     GROQ_RED_MODEL: str = "openai/gpt-oss-120b"
-    GROQ_FALLBACK_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-20b"
+    GROQ_AGENT_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_PROMPT_GUARD_MODEL: str = "meta-llama/llama-prompt-guard-2-86m"
     GROQ_TIMEOUT_S: float = 2.5
     SEMANTIC_JUDGE: bool = True
 

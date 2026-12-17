@@ -55,6 +55,8 @@ function App() {
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('fb-theme') as Theme) || 'system');
   const [connected, setConnected] = useState(false);
   const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [booted, setBooted] = useState(false);
+  const [bootSlow, setBootSlow] = useState(false);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [tick, setTick] = useState(0);
   const [sheet, setSheet] = useState(false);
@@ -86,10 +88,17 @@ function App() {
       try {
         setOverview(await api.overview());
         setTick((t) => t + 1);
+        setBooted(true);
       } catch {
-        /* backend restarting */
+        /* backend restarting or cold-starting: keep the boot screen and try again */
+        window.setTimeout(() => refresh(), 1500);
       }
     }, 250);
+  }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setBootSlow(true), 4000);
+    return () => window.clearTimeout(t);
   }, []);
 
   useEffect(() => {
@@ -163,6 +172,7 @@ function App() {
 
       <main id="main" className="ops">
         <PageHeader title={current.label} sub={SUB[page](overview)} live={connected} onRefresh={refresh} onPrimary={() => setSheet(true)} />
+        <div key={page} className="page-in">
         {page === 'overview' && <Overview ctx={ctx} />}
         {page === 'agent' && <LiveAgent ctx={ctx} />}
         {page === 'threats' && <Threats ctx={ctx} />}
@@ -171,7 +181,16 @@ function App() {
         {page === 'memory' && <MemoryLab ctx={ctx} />}
         {page === 'audit' && <Audit ctx={ctx} />}
         {page === 'connect' && <Connect ctx={ctx} />}
+        </div>
       </main>
+      <div className={`boot ${booted ? 'done' : ''}`} aria-hidden={booted} role="status">
+        <div className="boot-card">
+          <Logo />
+          <b>Firebreak</b>
+          <span>{bootSlow ? 'Waking the server, this takes a few seconds on first load…' : 'Loading the guard, policy and immune memory…'}</span>
+          <i className="boot-bar" />
+        </div>
+      </div>
 
       <AttackSheet open={sheet} onClose={() => setSheet(false)} onChange={refresh} toast={toast} />
       {toastMsg && (

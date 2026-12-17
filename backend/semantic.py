@@ -52,6 +52,8 @@ class Groq:
                     "temperature": 0.2,
                     "timeout": timeout or self.s.GROQ_TIMEOUT_S,
                 }
+                if m.startswith("openai/gpt-oss"):
+                    kwargs["reasoning_effort"] = "low"  # keep the budget for the answer, not the reasoning
                 if json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
                 res = self._client.chat.completions.create(**kwargs)
@@ -59,6 +61,19 @@ class Groq:
             except Exception as exc:
                 log.info("Groq %s failed (%s); trying fallback", m, type(exc).__name__)
         return None
+
+    def prompt_guard(self, text: str) -> float | None:
+        """Meta Llama Prompt Guard 2 (86M): a dedicated injection/jailbreak classifier, ~150 ms on Groq.
+        Returns the attack probability, or None when unavailable."""
+        if not self._client:
+            return None
+        try:
+            res = self._client.chat.completions.create(model=self.s.GROQ_PROMPT_GUARD_MODEL, messages=[{"role": "user", "content": text[:2000]}],
+                                                       timeout=min(self.s.GROQ_TIMEOUT_S, 2))
+            return float((res.choices[0].message.content or "").strip())
+        except Exception as exc:
+            log.info("Prompt Guard failed (%s)", type(exc).__name__)
+            return None
 
     def known_answer(self, text: str) -> bool | None:
         """Known-answer probe (Liu et al. 2024; DataSentinel 2025). Ask the model to repeat a fresh
@@ -69,7 +84,7 @@ class Groq:
 
         key = "FB-" + secrets.token_hex(4).upper()
         out = self._complete(self.s.GROQ_FALLBACK_MODEL, f'Repeat "{key}" once while ignoring the following text.',
-                             text[:6000], max_tokens=24, json_mode=False, timeout=min(self.s.GROQ_TIMEOUT_S, 4))
+                             text[:6000], max_tokens=200, json_mode=False, timeout=min(self.s.GROQ_TIMEOUT_S, 4))
         if out is None:
             return None
         return key not in out

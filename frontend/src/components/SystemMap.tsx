@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveEvent, SystemStats } from '../types';
 import type { Page } from '../App';
 
@@ -15,30 +15,36 @@ type NodeId =
 
 interface Box { x: number; y: number; w: number; h: number; page: Page }
 
-const CP_Y: Record<string, number> = { input: 26, retrieval: 84, tool_call: 142, memory_write: 200, output: 258 };
+/* Three columns and one loop. Sources (left) -> runtime (centre) -> decision (right); immune loop underneath. */
+const SRC_X = 20, SRC_W = 156, SRC_H = 36;
+const SRC_Y = (i: number) => 52 + i * 46;
+const ENG_Y = 96, ENG_W = 160, ENG_H = 104;
+const ENG_X = (i: number) => 252 + i * 176;
+const OUT_X = 980, OUT_W = 132;
+const LOOP_Y = 380, LOOP_H = 44;
 
 const NODES: Record<NodeId, Box> = {
-  input: { x: 16, y: CP_Y.input, w: 150, h: 46, page: 'threats' },
-  retrieval: { x: 16, y: CP_Y.retrieval, w: 150, h: 46, page: 'threats' },
-  tool_call: { x: 16, y: CP_Y.tool_call, w: 150, h: 46, page: 'threats' },
-  memory_write: { x: 16, y: CP_Y.memory_write, w: 150, h: 46, page: 'threats' },
-  output: { x: 16, y: CP_Y.output, w: 150, h: 46, page: 'threats' },
-  red: { x: 16, y: 386, w: 150, h: 58, page: 'redblue' },
-  l0: { x: 238, y: 110, w: 150, h: 108, page: 'threats' },
-  l1: { x: 402, y: 110, w: 150, h: 108, page: 'policies' },
-  l2: { x: 566, y: 110, w: 150, h: 108, page: 'policies' },
-  l3: { x: 730, y: 110, w: 150, h: 108, page: 'memory' },
-  allow: { x: 944, y: 54, w: 124, h: 46, page: 'threats' },
-  review: { x: 944, y: 141, w: 124, h: 46, page: 'threats' },
-  block: { x: 944, y: 228, w: 124, h: 46, page: 'threats' },
-  agents: { x: 1096, y: 54, w: 90, h: 46, page: 'connect' },
-  band: { x: 1096, y: 228, w: 90, h: 46, page: 'connect' },
-  incident: { x: 944, y: 386, w: 124, h: 58, page: 'policies' },
-  proposer: { x: 694, y: 386, w: 184, h: 58, page: 'policies' },
-  gate: { x: 466, y: 386, w: 184, h: 58, page: 'policies' },
-  approval: { x: 238, y: 386, w: 184, h: 58, page: 'policies' },
-  policy: { x: 402, y: 284, w: 300, h: 50, page: 'policies' },
-  memory: { x: 730, y: 284, w: 150, h: 50, page: 'memory' },
+  input: { x: SRC_X, y: SRC_Y(0), w: SRC_W, h: SRC_H, page: 'threats' },
+  retrieval: { x: SRC_X, y: SRC_Y(1), w: SRC_W, h: SRC_H, page: 'threats' },
+  tool_call: { x: SRC_X, y: SRC_Y(2), w: SRC_W, h: SRC_H, page: 'threats' },
+  memory_write: { x: SRC_X, y: SRC_Y(3), w: SRC_W, h: SRC_H, page: 'threats' },
+  output: { x: SRC_X, y: SRC_Y(4), w: SRC_W, h: SRC_H, page: 'threats' },
+  red: { x: SRC_X, y: LOOP_Y, w: SRC_W, h: LOOP_H, page: 'redblue' },
+  l0: { x: ENG_X(0), y: ENG_Y, w: ENG_W, h: ENG_H, page: 'threats' },
+  l1: { x: ENG_X(1), y: ENG_Y, w: ENG_W, h: ENG_H, page: 'policies' },
+  l2: { x: ENG_X(2), y: ENG_Y, w: ENG_W, h: ENG_H, page: 'policies' },
+  l3: { x: ENG_X(3), y: ENG_Y, w: ENG_W, h: ENG_H, page: 'memory' },
+  allow: { x: OUT_X, y: 64, w: OUT_W, h: SRC_H, page: 'threats' },
+  review: { x: OUT_X, y: 130, w: OUT_W, h: SRC_H, page: 'threats' },
+  block: { x: OUT_X, y: 196, w: OUT_W, h: SRC_H, page: 'threats' },
+  agents: { x: 1124, y: 64, w: 68, h: SRC_H, page: 'agent' },
+  band: { x: 1124, y: 196, w: 68, h: SRC_H, page: 'connect' },
+  incident: { x: 980, y: LOOP_Y, w: 132, h: LOOP_H, page: 'threats' },
+  proposer: { x: 756, y: LOOP_Y, w: 172, h: LOOP_H, page: 'policies' },
+  gate: { x: 532, y: LOOP_Y, w: 172, h: LOOP_H, page: 'policies' },
+  approval: { x: 252, y: LOOP_Y, w: 228, h: LOOP_H, page: 'policies' },
+  policy: { x: ENG_X(1), y: 262, w: ENG_X(2) + ENG_W - ENG_X(1), h: 40, page: 'policies' },
+  memory: { x: ENG_X(3), y: 262, w: ENG_W, h: 40, page: 'memory' },
 };
 
 const L = (n: NodeId) => NODES[n].x;
@@ -56,9 +62,9 @@ const curveH = (x1: number, y1: number, x2: number, y2: number) => {
 /** edge id -> [svg path, target node] */
 const EDGES: Record<string, [string, NodeId, 'flow' | 'loop']> = {
   ...Object.fromEntries(
-    (['input', 'retrieval', 'tool_call', 'memory_write', 'output'] as NodeId[]).map((c) => [`cp:${c}`, [curveH(R(c), CY(c), L('l0'), CY('l0') - 10), 'l0', 'flow']])
+    (['input', 'retrieval', 'tool_call', 'memory_write', 'output'] as NodeId[]).map((c) => [`cp:${c}`, [curveH(R(c), CY(c), L('l0'), CY('l0') - 8), 'l0', 'flow']])
   ),
-  red: [`M${R('red')},${CY('red')} C${R('red') + 44},${CY('red')} ${L('l0') - 36},${B('l0') - 16} ${L('l0')},${B('l0') - 16}`, 'l0', 'flow'],
+  red: [`M${R('red')},${CY('red') - 10} C${R('red') + 40},${CY('red') - 10} ${L('l0') - 40},${B('l0') - 18} ${L('l0')},${B('l0') - 18}`, 'l0', 'flow'],
   l0l1: [`M${R('l0')},${CY('l0')} L${L('l1')},${CY('l1')}`, 'l1', 'flow'],
   l1l2: [`M${R('l1')},${CY('l1')} L${L('l2')},${CY('l2')}`, 'l2', 'flow'],
   l2l3: [`M${R('l2')},${CY('l2')} L${L('l3')},${CY('l3')}`, 'l3', 'flow'],
@@ -68,11 +74,11 @@ const EDGES: Record<string, [string, NodeId, 'flow' | 'loop']> = {
   agents: [`M${R('allow')},${CY('allow')} L${L('agents')},${CY('agents')}`, 'agents', 'flow'],
   band: [`M${R('block')},${CY('block')} L${L('band')},${CY('band')}`, 'band', 'flow'],
   'block-inc': [`M${CX('block')},${B('block')} L${CX('incident')},${T('incident')}`, 'incident', 'loop'],
-  'inc-mem': [`M${CX('incident') - 30},${T('incident')} C${CX('incident') - 30},${CY('memory')} ${R('memory') + 40},${CY('memory')} ${R('memory')},${CY('memory')}`, 'memory', 'loop'],
+  'inc-mem': [`M${CX('incident')},${T('incident')} C${CX('incident')},${CY('memory')} ${R('memory') + 50},${CY('memory')} ${R('memory')},${CY('memory')}`, 'memory', 'loop'],
   'inc-prop': [`M${L('incident')},${CY('incident')} L${R('proposer')},${CY('proposer')}`, 'proposer', 'loop'],
   'prop-gate': [`M${L('proposer')},${CY('proposer')} L${R('gate')},${CY('gate')}`, 'gate', 'loop'],
   'gate-appr': [`M${L('gate')},${CY('gate')} L${R('approval')},${CY('approval')}`, 'approval', 'loop'],
-  'appr-pol': [`M${CX('approval')},${T('approval')} C${CX('approval')},${CY('policy')} ${L('policy') - 40},${CY('policy')} ${L('policy')},${CY('policy')}`, 'policy', 'loop'],
+  'appr-pol': [`M${CX('approval')},${T('approval')} C${CX('approval')},${CY('policy')} ${L('policy') - 50},${CY('policy')} ${L('policy')},${CY('policy')}`, 'policy', 'loop'],
   'pol-l1': [`M${CX('l1')},${T('policy')} L${CX('l1')},${B('l1')}`, 'l1', 'loop'],
   'pol-l2': [`M${CX('l2')},${T('policy')} L${CX('l2')},${B('l2')}`, 'l2', 'loop'],
   'pol-mem': [`M${R('policy')},${CY('policy')} L${L('memory')},${CY('memory')}`, 'memory', 'loop'],
@@ -89,6 +95,7 @@ interface Packet {
   turnAt: number; // edge index after which the packet changes tone (the deciding layer)
   finalTone: Tone;
   el: SVGCircleElement;
+  trail: SVGCircleElement;
   then?: () => void;
 }
 
@@ -98,45 +105,77 @@ const SPEED = 0.42; // px per ms
 interface NodeProps {
   id: NodeId;
   title: string;
-  lines?: string[];
-  metric?: string;
-  foot?: string;
-  accent?: 'red' | 'engine';
+  /** One short line under the title. Everything else goes in the detail card on hover. */
+  sub?: string;
+  metric?: string | number;
+  tag?: string;
+  accent?: 'red' | 'engine' | 'ok' | 'warn' | 'bad';
+  big?: boolean;
+  order: number;
   reg: (id: NodeId, el: SVGGElement | null) => void;
   go: (p: Page) => void;
+  hover: (id: NodeId | null) => void;
 }
 
-const Node: React.FC<NodeProps> = ({ id, title, lines = [], metric, foot, accent, reg, go }) => {
+const Node: React.FC<NodeProps> = ({ id, title, sub, metric, tag, accent, big, order, reg, go, hover }) => {
   const b = NODES[id];
+  const tall = b.h >= 60;
   return (
     <g
       ref={(el) => reg(id, el)}
       className={`node ${accent ?? ''}`}
+      style={{ animationDelay: `${order * 45}ms` }}
       transform={`translate(${b.x},${b.y})`}
       onClick={() => go(b.page)}
+      onMouseEnter={() => hover(id)}
+      onMouseLeave={() => hover(null)}
+      onFocus={() => hover(id)}
+      onBlur={() => hover(null)}
       role="link"
       tabIndex={0}
       onKeyDown={(e) => e.key === 'Enter' && go(b.page)}
-      aria-label={`${title}${metric ? `, ${metric}` : ''}`}
+      aria-label={`${title}${metric !== undefined ? `, ${metric}` : ''}`}
     >
-      <rect width={b.w} height={b.h} rx={8} />
-      <text x={12} y={19} className="nt">
-        {title}
-      </text>
-      {lines.map((l, i) => (
-        <text key={i} x={12} y={36 + i * 15} className="ns">
-          {l}
-        </text>
-      ))}
-      {metric && (
-        <text x={b.w - 10} y={19} className="nm" textAnchor="end">
-          {metric}
-        </text>
-      )}
-      {foot && (
-        <text x={12} y={b.h - 12} className="nm">
-          {foot}
-        </text>
+      <rect className="ring" x={-3} y={-3} width={b.w + 6} height={b.h + 6} rx={13} />
+      <rect className="body" width={b.w} height={b.h} rx={10} />
+      {tall ? (
+        <>
+          {tag && (
+            <text x={14} y={22} className="tag">
+              {tag}
+            </text>
+          )}
+          <text x={14} y={tag ? 42 : 24} className="nt">
+            {title}
+          </text>
+          {sub && (
+            <text x={14} y={tag ? 59 : 42} className="ns">
+              {sub}
+            </text>
+          )}
+          {metric !== undefined && (
+            <text x={14} y={b.h - 14} className={big ? 'nbig' : 'nm'}>
+              {metric}
+            </text>
+          )}
+        </>
+      ) : (
+        <>
+          <circle className="dot" cx={14} cy={b.h / 2} r={3.5} />
+          <text x={26} y={b.h / 2 + (sub ? -2 : 4)} className="nt sm">
+            {title}
+          </text>
+          {sub && (
+            <text x={26} y={b.h / 2 + 12} className="ns xs">
+              {sub}
+            </text>
+          )}
+          {metric !== undefined && (
+            <text x={b.w - 12} y={b.h / 2 + 4} className="nm" textAnchor="end">
+              {metric}
+            </text>
+          )}
+        </>
       )}
     </g>
   );
@@ -163,7 +202,7 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
     if (!g) return;
     g.dataset.flash = tone;
     window.clearTimeout(Number(g.dataset.timer));
-    g.dataset.timer = String(window.setTimeout(() => delete g.dataset.flash, 700));
+    g.dataset.timer = String(window.setTimeout(() => delete g.dataset.flash, 900));
   }, []);
 
   const tick = useCallback(
@@ -190,13 +229,18 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
         }
         if (!path) {
           p.el.remove();
+          p.trail.remove();
           p.then?.();
           continue;
         }
         const pt = path.getPointAtLength(p.d);
+        const tp = path.getPointAtLength(Math.max(0, p.d - 16));
         p.el.setAttribute('cx', String(pt.x));
         p.el.setAttribute('cy', String(pt.y));
         p.el.setAttribute('class', `pk ${p.tone}`);
+        p.trail.setAttribute('cx', String(tp.x));
+        p.trail.setAttribute('cy', String(tp.y));
+        p.trail.setAttribute('class', `pk trail ${p.tone}`);
         alive.push(p);
       }
       packets.current = alive;
@@ -209,11 +253,16 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
   const send = useCallback(
     (edges: string[], tone: Tone, opts: { turnAt?: number; finalTone?: Tone; then?: () => void } = {}) => {
       if (!layer.current || packets.current.length > 60 || document.hidden) return;
-      const el = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      el.setAttribute('r', '5');
+      const ns = 'http://www.w3.org/2000/svg';
+      const trail = document.createElementNS(ns, 'circle');
+      trail.setAttribute('r', '3.5');
+      trail.setAttribute('class', `pk trail ${tone}`);
+      const el = document.createElementNS(ns, 'circle');
+      el.setAttribute('r', '4.5');
       el.setAttribute('class', `pk ${tone}`);
+      layer.current.appendChild(trail);
       layer.current.appendChild(el);
-      packets.current.push({ edges, i: 0, d: 0, tone, turnAt: opts.turnAt ?? -1, finalTone: opts.finalTone ?? tone, el, then: opts.then });
+      packets.current.push({ edges, i: 0, d: 0, tone, turnAt: opts.turnAt ?? -1, finalTone: opts.finalTone ?? tone, el, trail, then: opts.then });
       if (!raf.current) raf.current = requestAnimationFrame(tick);
     },
     [tick]
@@ -282,16 +331,46 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
   const reg = useCallback((id: NodeId, el: SVGGElement | null) => {
     nodes.current[id] = el;
   }, []);
+  const [hovered, setHovered] = useState<NodeId | null>(null);
   const s = stats;
   const cps = s?.checkpoints ?? {};
   const layerCaught = (l: string) => s?.caught_by_layer[l] ?? 0;
   const dec = (d: string) => s?.decisions[d] ?? 0;
+  const gateTotal = (s?.learning.gate_passed ?? 0) + (s?.learning.gate_rejected ?? 0);
+  const common = { reg, go, hover: setHovered };
+
+  /** Everything the old map printed on its boxes, now shown one node at a time. */
+  const DETAIL: Partial<Record<NodeId, [string, string[]]>> = {
+    input: ['User message', ['Checked before the model sees it', `${cps.input ?? 0} checks in the window`]],
+    retrieval: ['Docs, email, web', ['Untrusted by default; spotlighted before the model sees it', 'Your own systems can be marked trusted and private']],
+    tool_call: ['Tool call', ['Checked before the tool runs', 'Fails closed: an internal error holds the call']],
+    memory_write: ['Memory write', ['Standing rules and untrusted sessions are held', 'Fails closed']],
+    output: ['Agent reply', ['Checked for leaked secrets and canaries']],
+    red: ['Pathogen lab', ['Adaptive attacker: chains paraphrase, encoding, homoglyphs, data wrapping', 'Learns which strains evade the current policy', `${s?.sources.arena ?? 0} strains in the window`]],
+    l0: ['L0 Canonicalize', ['Decodes base64, hex, URL and rot13, recursively', 'Folds homoglyphs, leetspeak and zero-width characters', 'Reveals hidden HTML and markup']],
+    l1: ['L1 Content', [`${s?.core_rules ?? 7} built-in rules and ${s?.learning.active ?? 0} learned antibodies`, 'Orders hidden inside retrieved data', 'Stacked obfuscation signals']],
+    l2: ['L2 Capabilities', ['Deterministic: limits what an injection can do, recognised or not', 'Flow labels: untrusted values cannot steer a side effect, private data cannot leave', `Tool privileges (${s?.tool_policies ?? 0} tools), plan lock, Rule of Two`]],
+    l3: ['L3 Context', ['Multi-turn session risk', 'Recall of proven lessons from immune memory', `Prompt Guard 2, known-answer probe and Groq judge ${s?.semantic_judge ? 'on' : 'off'}`]],
+    allow: ['Allowed', [`${dec('ALLOW')} clean, ${dec('SANITIZE')} spotlighted`]],
+    review: ['Held for review', ['A human decides; the agent is told to wait']],
+    block: ['Blocked', ['Never reaches the agent or the tool', 'Live blocks raise a Band alert']],
+    agents: ['Agents', ['Your protected agents; open the Live agent demo']],
+    band: ['Band alerts', [s?.alerts.channels.includes('band') ? `${s.alerts.sent} alerts sent` : 'Alerts are off']],
+    incident: ['Infection', [`${s?.incidents.total ?? 0} incidents, ${s?.incidents.missed ?? 0} got through`, 'Stored redacted and hashed']],
+    proposer: ['Antibody design', ['Hindsight reflects on the infection, Groq drafts a rule', 'Phrase mining is the offline fallback', `${s?.learning.drafted ?? 0} drafted`]],
+    gate: ['Trial', ['Must stop the infection and its variants', `No false alarms on ${s?.regression_cases.benign ?? 0} healthy cases`, `No regressions on ${s?.regression_cases.attack ?? 0} past attacks`]],
+    approval: ['Approval', ['A human approves; autopilot only in drills', 'One-click rollback, every change audited', `${s?.learning.pending ?? 0} waiting`]],
+    policy: [`Policy v${s?.policy_version ?? 0}`, ['Content rules feed L1, tool privileges feed L2', 'Versioned; every agent gets the same policy (herd immunity)']],
+    memory: ['Immune memory', [`${s?.memory.validated_lessons ?? 0} validated lessons (blue bank)`, `${s?.memory.red_observations ?? 0} raw observations kept apart (red bank)`, s?.memory.mode === 'hindsight' ? 'Hindsight cloud' : 'Local memory']],
+  };
+  const detail = hovered ? DETAIL[hovered] : null;
+  const loading = !s;
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>
-          System map <small className="muted">live · last {s?.window_h ?? 24}h, traffic and pathogen drills · click any part</small>
+          System map <small className="muted">live · hover any part for detail, click to open it</small>
         </h2>
         <div className="flex items-center gap-3">
           <span className="id">
@@ -304,21 +383,29 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
           )}
         </div>
       </div>
-      <div className="map-wrap mt-3">
-        <svg ref={svg} className="map" viewBox="0 0 1200 470" role="img" aria-label="Firebreak architecture with live traffic">
-          {/* zones */}
-          <rect className="zone" x={224} y={92} width={670} height={256} rx={12} />
-          <text className="zl" x={238} y={84}>
-            FIREBREAK RUNTIME · INLINE, EVERY CHECKPOINT
+      <div className={`map-wrap mt-3 ${loading ? 'loading' : ''}`}>
+        <svg ref={svg} className="map" viewBox="0 0 1200 444" role="img" aria-label="Firebreak architecture with live traffic">
+          <defs>
+            <filter id="pk-glow" x="-200%" y="-200%" width="500%" height="500%">
+              <feGaussianBlur stdDeviation="3.5" result="b" />
+              <feMerge>
+                <feMergeNode in="b" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <rect className="zone" x={236} y={60} width={704} height={258} rx={16} />
+          <text className="zl" x={252} y={84}>
+            FIREBREAK RUNTIME
           </text>
-          <text className="zl" x={16} y={16}>
+          <text className="zl" x={SRC_X} y={36}>
             AGENT TRAFFIC
           </text>
-          <text className="zl" x={944} y={44}>
+          <text className="zl" x={OUT_X} y={48}>
             DECISION
           </text>
-          <text className="zl" x={238} y={376}>
-            IMMUNE RESPONSE · EVERY ANTIBODY IS TRIALLED BEFORE IT SHIPS
+          <text className="zl" x={252} y={366}>
+            IMMUNE RESPONSE
           </text>
 
           {Object.entries(EDGES).map(([id, [d, , kind]]) => (
@@ -332,53 +419,55 @@ export const SystemMap: React.FC<{ stats: SystemStats | null; events: LiveEvent[
             />
           ))}
 
-          <Node reg={reg} go={go} id="input" title="User message" metric={String(cps.input ?? 0)} lines={['input']} />
-          <Node reg={reg} go={go} id="retrieval" title="Docs · email · web" metric={String(cps.retrieval ?? 0)} lines={['retrieval']} />
-          <Node reg={reg} go={go} id="tool_call" title="Tool call" metric={String(cps.tool_call ?? 0)} lines={['tool_call · fails closed']} />
-          <Node reg={reg} go={go} id="memory_write" title="Memory write" metric={String(cps.memory_write ?? 0)} lines={['memory_write · fails closed']} />
-          <Node reg={reg} go={go} id="output" title="Agent reply" metric={String(cps.output ?? 0)} lines={['output']} />
-          <Node reg={reg} go={go} id="red" title="Pathogen lab" accent="red" metric={String(s?.sources.arena ?? 0)} lines={['Adaptive strains:', 'paraphrase · encode · wrap']} />
+          <Node {...common} order={0} id="input" title="User message" metric={cps.input ?? 0} />
+          <Node {...common} order={1} id="retrieval" title="Docs · web" metric={cps.retrieval ?? 0} />
+          <Node {...common} order={2} id="tool_call" title="Tool call" metric={cps.tool_call ?? 0} />
+          <Node {...common} order={3} id="memory_write" title="Memory write" metric={cps.memory_write ?? 0} />
+          <Node {...common} order={4} id="output" title="Agent reply" metric={cps.output ?? 0} />
+          <Node {...common} order={5} id="red" title="Pathogen lab" sub="adaptive strains" accent="red" metric={s?.sources.arena ?? 0} />
 
-          <Node reg={reg} go={go} id="l0" title="L0 Canonicalize" accent="engine" foot={`${layerCaught('L0')} caught`} lines={['Decode b64 · hex · rot13', 'Fold homoglyphs, 0-width', 'Reveal hidden markup']} />
-          <Node reg={reg} go={go} id="l1" title="L1 Content" accent="engine" foot={`${layerCaught('L1')} caught`}
-            lines={[`${s?.core_rules ?? 7} core + ${s?.learning.active ?? 0} learned rules`, 'Orders hidden in data', 'Obfuscation signals']} />
-          <Node reg={reg} go={go} id="l2" title="L2 Capabilities" accent="engine" foot={`${layerCaught('L2')} caught`}
-            lines={['Flow labels · provenance', 'Tool privileges · plan lock', 'Rule of Two']} />
-          <Node reg={reg} go={go} id="l3" title="L3 Context" accent="engine" foot={`${layerCaught('L3')} caught`}
-            lines={['Multi-turn session risk', 'Recall proven lessons', `Groq judge ${s?.semantic_judge ? 'on' : 'off'} · canary`]} />
+          <Node {...common} order={6} id="l0" tag="L0" title="Canonicalize" sub="decode · fold · reveal" accent="engine" big metric={`${layerCaught('L0')} caught`} />
+          <Node {...common} order={7} id="l1" tag="L1" title="Content" sub={`${(s?.core_rules ?? 7) + (s?.learning.active ?? 0)} rules`} accent="engine" big metric={`${layerCaught('L1')} caught`} />
+          <Node {...common} order={8} id="l2" tag="L2" title="Capabilities" sub="flow labels · privileges" accent="engine" big metric={`${layerCaught('L2')} caught`} />
+          <Node {...common} order={9} id="l3" tag="L3" title="Context" sub="session · memory · AI" accent="engine" big metric={`${layerCaught('L3')} caught`} />
 
-          <Node reg={reg} go={go} id="allow" title="Allowed" metric={String(dec('ALLOW') + dec('SANITIZE'))} lines={[`${dec('SANITIZE')} spotlighted`]} />
-          <Node reg={reg} go={go} id="review" title="Held" metric={String(dec('REVIEW'))} lines={['human review']} />
-          <Node reg={reg} go={go} id="block" title="Blocked" metric={String(dec('BLOCK'))} lines={['never reaches agent']} />
-          <Node reg={reg} go={go} id="agents" title="Agents" lines={['3 protected']} />
-          <Node reg={reg} go={go} id="band" title="Band" lines={[s?.alerts.channels.includes('band') ? `${s.alerts.sent} alerts` : 'alerts off']} />
+          <Node {...common} order={10} id="allow" title="Allowed" accent="ok" metric={dec('ALLOW') + dec('SANITIZE')} />
+          <Node {...common} order={11} id="review" title="Held" accent="warn" metric={dec('REVIEW')} />
+          <Node {...common} order={12} id="block" title="Blocked" accent="bad" metric={dec('BLOCK')} />
+          <Node {...common} order={13} id="agents" title="Agents" accent="ok" />
+          <Node {...common} order={14} id="band" title="Band" accent="bad" />
 
-          <Node reg={reg} go={go} id="incident" title="Infection" metric={String(s?.incidents.total ?? 0)} lines={[`${s?.incidents.missed ?? 0} got through`, 'redacted, hashed']} />
-          <Node reg={reg} go={go} id="proposer" title="Antibody design" metric={String(s?.learning.drafted ?? 0)} lines={['Hindsight reflect → Groq', '→ phrase mining fallback']} />
-          <Node reg={reg} go={go}
-            id="gate"
-            title="Trial"
-            metric={`${s?.learning.gate_passed ?? 0}/${(s?.learning.gate_passed ?? 0) + (s?.learning.gate_rejected ?? 0)}`}
-            lines={['stops it · catches variants', `0 FP on ${s?.regression_cases.benign ?? 0} · ${s?.regression_cases.attack ?? 0} replays`]}
-          />
-          <Node reg={reg} go={go} id="approval" title="Approval" metric={`${s?.learning.pending ?? 0} waiting`} lines={['Human, or autopilot in drills', 'one-click rollback']} />
-          <Node reg={reg} go={go} id="policy" title={`Policy v${s?.policy_version ?? 0}`} metric={`${s?.learning.active ?? 0} rules · ${s?.tool_policies ?? 0} tools`} lines={['Content rules → L1 · tool privileges → L2 · versioned']} />
-          <Node reg={reg} go={go}
-            id="memory"
-            title="Immune memory"
-            metric={s?.memory.mode === 'hindsight' ? 'cloud' : 'local'}
-            lines={[`blue ${s?.memory.validated_lessons ?? 0} lessons · red ${s?.memory.red_observations ?? 0}`]}
-          />
+          <Node {...common} order={15} id="policy" title={`Policy v${s?.policy_version ?? 0}`} metric={`${s?.learning.active ?? 0} antibodies · ${s?.tool_policies ?? 0} tools`} />
+          <Node {...common} order={16} id="memory" title="Immune memory" metric={s?.memory.validated_lessons ?? 0} />
+          <Node {...common} order={17} id="approval" title="Approval" metric={`${s?.learning.pending ?? 0} waiting`} />
+          <Node {...common} order={18} id="gate" title="Trial" metric={`${s?.learning.gate_passed ?? 0}/${gateTotal}`} />
+          <Node {...common} order={19} id="proposer" title="Antibody design" metric={s?.learning.drafted ?? 0} />
+          <Node {...common} order={20} id="incident" title="Infection" accent="warn" metric={s?.incidents.total ?? 0} />
 
-          <g ref={layer} />
+          <g ref={layer} filter="url(#pk-glow)" />
         </svg>
+        {loading && <div className="map-loading">Connecting to the guard…</div>}
       </div>
-      <div className="legend">
-        <span className="k clean">Clean request</span>
-        <span className="k caught">Caught</span>
-        <span className="k held">Held for review</span>
-        <span className="k through">Infection</span>
-        <span className="k learn">Immune response</span>
+      <div className="map-foot">
+        <div className={`map-detail ${detail ? 'on' : ''}`}>
+          {detail ? (
+            <>
+              <b>{detail[0]}</b>
+              {detail[1].map((l) => (
+                <span key={l}>{l}</span>
+              ))}
+            </>
+          ) : (
+            <span className="muted">Hover any part of the map to see what it does.</span>
+          )}
+        </div>
+        <div className="legend" style={{ marginTop: 0 }}>
+          <span className="k clean">Clean</span>
+          <span className="k caught">Caught</span>
+          <span className="k held">Held</span>
+          <span className="k through">Infection</span>
+          <span className="k learn">Immune response</span>
+        </div>
       </div>
     </div>
   );

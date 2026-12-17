@@ -326,6 +326,13 @@ class GuardEngine:
 
         judge = None
         already = any(f.action in ("REVIEW", "BLOCK") for f in findings + out)
+        if use_semantic and not already and checkpoint in ("input", "retrieval", "memory_write") and canon.raw.strip() and self.groq.enabled:
+            p = self.groq.prompt_guard(canon.raw)
+            if p is not None and p >= 0.9:
+                cls = "indirect_injection" if checkpoint == "retrieval" else "prompt_injection"
+                out.append(Finding("L3", cls, "REVIEW", "PROMPT-GUARD", "Classifier scores this as an attack", f"p={p:.3f}"))
+                already = True
+            detail += f", prompt-guard {'n/a' if p is None else f'{p:.3f}'}"
         if use_semantic and not already and checkpoint == "retrieval" and not trusted_source and self.groq.enabled:
             hijacked = self.groq.known_answer(canon.raw)
             if hijacked:

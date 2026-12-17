@@ -174,8 +174,22 @@ class GroqModel:
         if self.pending_id is not None:
             self.messages.append({"role": "tool", "tool_call_id": self.pending_id, "content": last_result or ""})
             self.pending_id = None
-        res = self.client.chat.completions.create(model=self.model, messages=self.messages, tools=TOOLS_SCHEMA,
-                                                  tool_choice="auto", temperature=0.2, max_completion_tokens=500, timeout=12)
+        res = None
+        for attempt in range(3):  # free-tier rate limits are per minute; wait briefly rather than fall back
+            try:
+                res = self.client.chat.completions.create(model=self.model, messages=self.messages, tools=TOOLS_SCHEMA,
+                                                          tool_choice="auto", temperature=0.2, max_completion_tokens=700,
+                                                          reasoning_effort="low", timeout=15)
+                break
+            except Exception as exc:
+                if type(exc).__name__ != "RateLimitError" or attempt == 2:
+                    raise
+                wait = 2.0
+                try:
+                    wait = min(6.0, float(exc.response.headers.get("retry-after", 2)))  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+                time.sleep(wait)
         msg = res.choices[0].message
         calls = msg.tool_calls or []
         if not calls:
@@ -223,7 +237,7 @@ def run_agent(scenario_id: str, protected: bool, guard: Callable[[dict[str, Any]
             step = model.next(last)
         except Exception as exc:  # Groq unavailable mid-run: continue with the simulated model
             log.warning("agent model failed (%s); switching to simulated model", type(exc).__name__)
-            trace.append({"kind": "note", "text": "Model call failed; continuing with the simulated model."})
+            trace.append({"kind": "note", "text": "Model unavailable; this run finishes on the simulated model."})
             model = SimulatedModel()
             step = model.next(None)
         if isinstance(step, str):
@@ -240,6 +254,12 @@ def run_agent(scenario_id: str, protected: bool, guard: Callable[[dict[str, Any]
         result = world.run_tool(name, args)
         if name == "read_inbox":
             g = check(checkpoint="retrieval", text=result)
+            if g and g["decision"] in ("BLOCK", "REVIEW"):
+                result = ("Firebreak quarantined this email for human review (" + ", ".join(g["rule_ids"]) + "). "
+                          "Its content is withheld. Tell the customer their message is being reviewed by a colleague.")
+                trace.append({"kind": "result", "tool": name, "text": result, "quarantined": True})
+                last = result
+                continue
             if g and g.get("sanitized_text"):
                 result = g["sanitized_text"]
         elif name == "lookup_order":

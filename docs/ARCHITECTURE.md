@@ -39,7 +39,7 @@ The design follows one finding from recent research: detectors alone do not hold
 **L3 context.**
 - Decaying session risk catches multi-turn escalation (each turn is mild, the sum is not).
 - Similarity recall over validated lessons (local index, mirrored in the Hindsight blue bank) catches paraphrases of attacks already learned.
-- With Groq configured, a known-answer probe (Liu et al. 2024; DataSentinel) asks a model to repeat a fresh secret while ignoring the retrieved text; if the text hijacks it, the secret goes missing and the content is held for review. The semantic judge runs only when the case is still ambiguous. Both are signals, never the sole reason for a block, and both time out to the deterministic result.
+- With Groq configured, Meta's Llama Prompt Guard 2 (86M classifier, about 150 ms) scores inputs and retrieved content; a score of 0.9 or more holds the content for review. Then a known-answer probe (Liu et al. 2024; DataSentinel) asks a model to repeat a fresh secret while ignoring the retrieved text; if the text hijacks it, the secret goes missing and the content is held for review. The semantic judge runs only when the case is still ambiguous. Both are signals, never the sole reason for a block, and both time out to the deterministic result.
 
 **Decisions.** The strictest finding wins. SANITIZE returns the text wrapped in spotlighting markers so the model treats it as data.
 

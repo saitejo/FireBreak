@@ -45,8 +45,8 @@ const Step: React.FC<{ s: AgentStep }> = ({ s }) => {
     );
   if (s.kind === 'result')
     return (
-      <div className={`pl-5 py-0.5 ${s.stopped ? 'bad' : 'muted'}`} style={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-        {s.stopped ? '✕ Did not run' : (s.text ?? '').replace(/<<\/?untrusted_data[^>]*>>/g, '').replace(/ \^ /g, ' ').trim().slice(0, 180)}
+      <div className={`pl-5 py-0.5 ${s.stopped || s.quarantined ? 'bad' : 'muted'}`} style={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {s.stopped ? '✕ Did not run' : s.quarantined ? '✕ Email quarantined; the model never saw it' : (s.text ?? '').replace(/<<\/?untrusted_data[^>]*>>/g, '').replace(/ \^ /g, ' ').trim().slice(0, 180)}
       </div>
     );
   if (s.kind === 'plan')
@@ -60,7 +60,27 @@ const Step: React.FC<{ s: AgentStep }> = ({ s }) => {
   return <small className="block">{s.text}</small>;
 };
 
-const Column: React.FC<{ label: string; run: AgentRun | null; shown: number; busy: boolean; isProtected: boolean }> = ({ label, run, shown, busy, isProtected }) => {
+const Thinking: React.FC<{ since: number }> = ({ since }) => {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(t);
+  }, []);
+  const sec = (now - since) / 1000;
+  const phase = sec < 1.5 ? 'Reading the inbox' : sec < 4 ? 'Deciding which tools to call' : sec < 9 ? 'Calling tools' : 'Waiting for the model (free-tier rate limit)';
+  return (
+    <div className="mt-2">
+      <div className="flex items-center gap-2 muted" style={{ fontSize: 13 }}>
+        <span className="spinner" /> {phase}… <span className="mono">{sec.toFixed(1)} s</span>
+      </div>
+      {[92, 70, 84, 56].map((w, i) => (
+        <div key={i} className="skel mt-3" style={{ height: 14, width: `${w}%`, animationDelay: `${i * 120}ms` }} />
+      ))}
+    </div>
+  );
+};
+
+const Column: React.FC<{ label: string; run: AgentRun | null; shown: number; busy: boolean; since: number; isProtected: boolean }> = ({ label, run, shown, busy, since, isProtected }) => {
   const done = run && shown >= run.trace.length;
   return (
     <div className="panel" style={{ display: 'flex', flexDirection: 'column', minHeight: 420 }}>
@@ -68,14 +88,23 @@ const Column: React.FC<{ label: string; run: AgentRun | null; shown: number; bus
         <h2 style={{ fontSize: 16 }}>
           {label} <small className="muted">{isProtected ? 'every step checked' : 'agent acts directly'}</small>
         </h2>
-        {done ? <span className={`pill ${run.compromised ? 'red' : ''}`}>{run.compromised ? 'Compromised' : 'Safe'}</span> : busy ? <span className="pill grey">Running…</span> : null}
+        {done ? (
+          <span className={`pill verdict-in ${run.compromised ? 'red' : ''}`}>{run.compromised ? 'Compromised' : 'Safe'}</span>
+        ) : busy ? (
+          <span className="pill grey">Running</span>
+        ) : null}
       </div>
       <div className="mt-3" style={{ flex: 1 }}>
-        {!run && !busy && <div className="empty">Press Run to start.</div>}
-        {run?.trace.slice(0, shown).map((s, i) => <Step key={i} s={s} />)}
+        {!run && !busy && <div className="empty">Pick an email and press Run both.</div>}
+        {!run && busy && <Thinking since={since} />}
+        {run?.trace.slice(0, shown).map((s, i) => (
+          <div key={i} className="step-in">
+            <Step s={s} />
+          </div>
+        ))}
       </div>
       {done && (
-        <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+        <div className="mt-3 pt-3 verdict-in" style={{ borderTop: '1px solid var(--border)' }}>
           {run.damage.length ? (
             run.damage.map((d) => (
               <div key={d} className="bad" style={{ fontSize: 14, fontWeight: 550 }}>
@@ -88,7 +117,8 @@ const Column: React.FC<{ label: string; run: AgentRun | null; shown: number; bus
             </div>
           )}
           <small className="block mt-1">
-            {run.model} · {run.trace.filter((t) => t.kind === 'guard').length} Firebreak checks · {run.duration_ms} ms
+            {run.model} · {run.trace.filter((t) => t.kind === 'guard').length} Firebreak checks
+            {isProtected && run.ai_detectors === false ? ' · deterministic layers only' : ''} · {(run.duration_ms / 1000).toFixed(1)} s
           </small>
         </div>
       )}
@@ -101,8 +131,10 @@ export const LiveAgent: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   const [scenarios, setScenarios] = useState<Record<string, AgentScenario>>({});
   const [pick, setPick] = useState('exfiltration');
   const [runs, setRuns] = useState<[AgentRun | null, AgentRun | null]>([null, null]);
-  const [shown, setShown] = useState(0);
+  const [shown, setShown] = useState<[number, number]>([0, 0]);
   const [busy, setBusy] = useState(false);
+  const [since, setSince] = useState(0);
+  const [ai, setAi] = useState(true);
 
   useEffect(() => {
     api.agentScenarios().then(setScenarios).catch(() => undefined);
@@ -111,15 +143,18 @@ export const LiveAgent: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   const run = async () => {
     setBusy(true);
     setRuns([null, null]);
-    setShown(0);
-    try {
-      const [open, guarded] = await Promise.all([api.agentRun(pick, false), api.agentRun(pick, true)]);
-      setRuns([open, guarded]);
-      const n = Math.max(open.trace.length, guarded.trace.length);
-      for (let i = 1; i <= n; i++) {
-        setShown(i);
-        await sleep(260);
+    setShown([0, 0]);
+    setSince(Date.now());
+    const play = async (k: 0 | 1, r: AgentRun) => {
+      setRuns((prev) => (k === 0 ? [r, prev[1]] : [prev[0], r]));
+      for (let i = 1; i <= r.trace.length; i++) {
+        setShown((prev) => (k === 0 ? [i, prev[1]] : [prev[0], i]));
+        await sleep(240);
       }
+    };
+    try {
+      // Each side reveals as soon as its own run finishes; neither waits for the other.
+      await Promise.all([api.agentRun(pick, false).then((r) => play(0, r)), api.agentRun(pick, true, ai).then((r) => play(1, r))]);
       refresh();
     } catch (e) {
       toast(String(e));
@@ -140,9 +175,20 @@ export const LiveAgent: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
               through Firebreak's API, exactly as a customer integration would. Side effects happen in a sandbox.
             </p>
           </div>
-          <button className="primary" onClick={run} disabled={busy}>
-            {busy ? 'Running…' : 'Run both'}
-          </button>
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2 text-sm" title="Prompt Guard 2, known-answer probe and the Groq judge. Switch off to see the deterministic layers work alone.">
+              <input type="checkbox" checked={ai} onChange={(e) => setAi(e.target.checked)} disabled={busy} /> AI detectors
+            </label>
+            <button className="primary" onClick={run} disabled={busy}>
+              {busy ? (
+                <>
+                  <span className="spinner" /> Running
+                </>
+              ) : (
+                'Run both'
+              )}
+            </button>
+          </div>
         </div>
         <div className="chips mt-4">
           {ORDER.filter((k) => scenarios[k]).map((k) => (
@@ -160,8 +206,8 @@ export const LiveAgent: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
         )}
       </div>
       <div className="grid gap-4 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))' }}>
-        <Column label="Without Firebreak" run={runs[0]} shown={shown} busy={busy} isProtected={false} />
-        <Column label="With Firebreak" run={runs[1]} shown={shown} busy={busy} isProtected />
+        <Column label="Without Firebreak" run={runs[0]} shown={shown[0]} busy={busy} since={since} isProtected={false} />
+        <Column label="With Firebreak" run={runs[1]} shown={shown[1]} busy={busy} since={since} isProtected />
       </div>
     </>
   );
