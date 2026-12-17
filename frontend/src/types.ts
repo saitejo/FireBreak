@@ -11,7 +11,18 @@ export interface Finding {
   evidence: string;
 }
 
+export interface MemoryTrace {
+  bank: string;
+  rule_id: string;
+  document: string;
+  similarity: number;
+  status: string;
+  fact_id: string | null;
+  latency_ms: number;
+}
+
 export interface GuardResult {
+  memory_trace?: MemoryTrace | null;
   id: string;
   decision: Decision;
   threat_class: string | null;

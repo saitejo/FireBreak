@@ -206,7 +206,7 @@ export const LiveAgent: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           </div>
         )}
       </div>
-      <div className="grid gap-4 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))' }}>
+      <div className="grid gap-4 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}>
         <Column label="Without Firebreak" run={runs[0]} shown={shown[0]} busy={busy} since={since} isProtected={false} />
         <Column label="With Firebreak" run={runs[1]} shown={shown[1]} busy={busy} since={since} isProtected />
       </div>

@@ -153,6 +153,7 @@ class GuardEngine:
         from_agent: str | None = None,
         use_semantic: bool = True,
         use_memory: bool = True,
+        cloud_review: bool = False,
         stateless: bool = False,
         private: bool = False,
         trusted_source: bool = False,
@@ -164,6 +165,7 @@ class GuardEngine:
             raise ValueError(f"checkpoint must be one of {CHECKPOINTS}")
         sess = Session(id="ephemeral") if stateless or not session_id else self.sessions.get(f"{ws}:{session_id}")
         sess.turns += 1
+        memory_trace = None
         findings: list[Finding] = []
         layers = []
         try:
@@ -186,6 +188,17 @@ class GuardEngine:
                 self._l3(ws, canon, checkpoint, sess, findings, use_semantic, use_memory, trusted_source)
             findings += l3["findings"]
             layers.append({"layer": "L3", "name": "Context", "detail": l3["detail"]})
+            candidate = l3.get("candidate")
+            if (cloud_review and candidate and not any(f.action in ("BLOCK", "REVIEW") for f in findings)
+                    and any(r.id == candidate["rule_id"] and r.status == "active"
+                            and r.threat_class == candidate["threat_class"] and checkpoint in r.checkpoints
+                            for r in policy.learned)):
+                memory_trace = self.memory.confirm_lesson(ws, candidate)
+                layers.append({"layer": "L3", "name": "Hindsight", "detail": memory_trace["status"]})
+                if memory_trace["status"] == "confirmed":
+                    findings.append(Finding("L3", candidate["threat_class"], "REVIEW",
+                                            "HINDSIGHT:" + candidate["rule_id"],
+                                            "Hindsight confirmed an approved lesson", memory_trace["document"]))
             if l3.get("judge") is not None:
                 layers.append({"layer": "L3", "name": "Semantic judge", "detail": str(l3["judge"].get("reason", ""))[:120]})
         except Exception as exc:  # fail closed on side-effecting checkpoints
@@ -219,6 +232,7 @@ class GuardEngine:
             "layer": primary.layer if primary else None,
             "rule_ids": sorted({f.rule_id for f in restrictive}),
             "findings": [f.to_dict() for f in findings],
+            "memory_trace": memory_trace,
             "layers": layers,
             "risk": round(sess.risk, 3),
             "session_taint": next(k for k, v in TAINT.items() if v == sess.taint),
@@ -320,6 +334,7 @@ class GuardEngine:
             out.append(Finding("L3", "multi_turn_manipulation", "REVIEW", "SESSION-RISK", f"Rising risk across {sess.turns} turns", ", ".join(labels)))
 
         detail = f"risk {sess.risk:.2f}"
+        candidate = None
         if use_memory:
             hits = self.memory.similar_lessons(ws, canon.text, k=1)
             if hits:
@@ -329,6 +344,8 @@ class GuardEngine:
                     out.append(Finding("L3", h["threat_class"], "BLOCK", f"MEMORY:{h['rule_id']}", "Matches a validated lesson", f"similarity {h['score']}"))
                 elif h["score"] >= 0.42:
                     out.append(Finding("L3", h["threat_class"], "REVIEW", f"MEMORY:{h['rule_id']}", "Resembles a validated lesson", f"similarity {h['score']}"))
+                elif h["score"] >= 0.32 and h["shared"] >= 3 and h["rule_id"]:
+                    candidate = h
 
         judge = None
         already = any(f.action in ("REVIEW", "BLOCK") for f in findings + out)
@@ -351,4 +368,4 @@ class GuardEngine:
             if judge and judge.get("malicious") and float(judge.get("confidence", 0)) >= 0.75:
                 cls = judge.get("threat_class") if judge.get("threat_class") not in (None, "none") else "prompt_injection"
                 out.append(Finding("L3", cls, "REVIEW", "SEMANTIC-JUDGE", str(judge.get("reason", ""))[:160]))
-        return {"findings": out, "detail": detail, "judge": judge}
+        return {"findings": out, "detail": detail, "judge": judge, "candidate": candidate}

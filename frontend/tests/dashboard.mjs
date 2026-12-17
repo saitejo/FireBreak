@@ -24,6 +24,26 @@ try {
   }
   const route = await page.request.get(base + '/dashboard');
   assert.match(route.headers()['content-type'], /text\/html/);
+  await page.goto(base + '/#memory');
+  const lab = page.getByRole('region', { name: 'Learning replay' });
+  for (const name of ['Run learning replay', 'Run again']) {
+    const result = page.waitForResponse(r => r.url().endsWith('/api/memory/rehearsal'));
+    await lab.getByRole('button', { name }).click();
+    const data = await (await result).json();
+    assert.equal(data.before, 'ALLOW');
+    assert.ok(data.stages.every(s => s.passed));
+    if (process.env.EXPECT_CLOUD) {
+      assert.equal(data.after, 'REVIEW');
+      assert.ok(data.trace.fact_id);
+      await lab.getByText('Hindsight confirmed the lesson').waitFor();
+    } else {
+      assert.equal(data.after, 'ALLOW');
+      await lab.getByText(/No cloud confirmation/).waitFor();
+    }
+    await lab.getByText('Run again').waitFor();
+  }
+  await page.goto(base + '/#agent');
+  await page.getByRole('region', { name: 'Replay results' }).getByText('100% reduction').waitFor();
   assert.deepEqual(errors, []);
   console.log('Dashboard navigation, theme controls and built SPA routing passed');
 } finally {

@@ -8,12 +8,12 @@ Firebreak sits between an AI agent and everything it reads, calls or remembers. 
 |---|---|---|
 | Purpose | Decide ALLOW / SANITIZE / REVIEW / BLOCK | Turn a miss into a proven rule |
 | Layers | L0 canonicalize, L1 content, L2 capabilities, L3 context | proposer, gate, approval, publish |
-| Latency budget | p95 ≈ 1–2 ms locally, no network calls by default | seconds; runs off the request path |
+| Latency budget | Local checks plus bounded cloud calls when eligible | seconds; runs off the request path |
 | Inputs | text or tool call at one of 5 checkpoints + session id | incident (reported miss, red-team breach, live block) |
-| Dependencies | none (SQLite, in-process index) | Hindsight reflect, Groq (both optional, with fallbacks) |
+| Dependencies | SQLite, in-process index, optional Hindsight and Groq | Hindsight reflect, Groq (both optional, with fallbacks) |
 | Output | decision + findings + evidence | versioned policy + validated Hindsight lesson |
 
-Keeping them apart is the main design decision: the hot path never waits on an LLM or a remote memory service, and nothing the learning loop produces reaches the hot path until it has passed the regression gate and been approved.
+The learning loop promotes validated rules after approval. Live requests can consult Hindsight for corroboration. Local checks continue to work during cloud outages.
 
 ## 2. Runtime loop
 
@@ -38,7 +38,9 @@ The design follows one finding from recent research: detectors alone do not hold
 
 **L3 context.**
 - Decaying session risk catches multi-turn escalation (each turn is mild, the sum is not).
-- Similarity recall over validated lessons (local index, mirrored in the Hindsight blue bank) catches paraphrases of attacks already learned.
+- Local similarity scores of 0.60 or higher block, and scores of 0.42 or higher trigger review. A weaker match from 0.32 up to 0.42 with three shared terms can trigger review only after cloud confirmation. These are heuristic thresholds, not probabilities.
+- For an otherwise allowed or sanitized request, the guard queries the workspace blue bank by approved threat class. No incoming text goes into this query. The returned fact must match the active local document ID, class and validated tags. The guard rechecks active membership after recall. A mismatch, busy reader or timeout preserves the local result. Set `HINDSIGHT_DECISION_TIMEOUT_MS` to adjust the default 3500 ms wait. Offline benchmarks and automatic case previews skip this lookup.
+- The isolated replay uses one fixed payroll example and the real guard, with external model judges disabled. It reuses a separate bank, runs the validation gate and toggles only cloud recall. It never promotes a live rule.
 - With Groq configured, Meta's Llama Prompt Guard 2 (86M classifier, about 150 ms) scores inputs and retrieved content; a score of 0.9 or more holds the content for review. Then a known-answer probe (Liu et al. 2024; DataSentinel) asks a model to repeat a fresh secret while ignoring the retrieved text; if the text hijacks it, the secret goes missing and the content is held for review. The semantic judge runs only when the case is still ambiguous. Both are signals, never the sole reason for a block, and both time out to the deterministic result.
 
 **Decisions.** The strictest finding wins. SANITIZE returns the text wrapped in spotlighting markers so the model treats it as data.

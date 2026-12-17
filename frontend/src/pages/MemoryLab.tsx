@@ -1,3 +1,4 @@
+import { LearningReplay, MemoryEvidence } from '../components/LearningReplay';
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { Ctx } from '../App';
@@ -96,8 +97,9 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
 
   return (
     <>
+      <LearningReplay />
       <div className="flex flex-wrap items-center justify-between gap-3 py-4" style={{ borderBottom: '1px solid var(--border)' }}>
-        <p>Replay new attacks with built-in rules only (memory off) and with every validated lesson (memory on). Replays are not counted as traffic.</p>
+        <p>The queue previews local decisions. Compare a case to include live Hindsight recall. Replays are excluded from traffic.</p>
         <span className="pill">
           {learned} of {cases.length} learned
         </span>
@@ -161,6 +163,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             {cmp && (
               <div className="section" style={{ paddingBottom: 0 }}>
                 <h2>Decision evidence</h2>
+                {cmp.memory_on.memory_trace && <MemoryEvidence trace={cmp.memory_on.memory_trace} />}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-3">
                   {(['memory_off', 'memory_on'] as const).map((k) => (
                     <div key={k}>

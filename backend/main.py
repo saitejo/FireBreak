@@ -308,6 +308,19 @@ def memory(ws: str = Depends(dashboard_ws), q: str | None = None) -> dict[str, A
     return {"status": m.status(ws), "ops": m.recent_ops(60, ws), "recall": results}
 
 
+@app.post("/api/memory/rehearsal", dependencies=[Depends(limit("rehearsal", 10))])
+def memory_rehearsal(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    try:
+        return svc().memory_rehearsal(ws)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/incidents/comparison", dependencies=[Depends(limit("incident-comparison", 30))])
+def incident_comparison(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().incident_comparison(ws)
+
+
 @app.get("/api/memory/threat-picture", dependencies=[Depends(limit("memory", 30))])
 def threat_picture(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
     """Hindsight's mental model over validated lessons; null on local memory."""

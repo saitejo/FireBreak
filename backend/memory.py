@@ -2,15 +2,13 @@
 
 Two banks per workspace:
   * ``<prefix>-<ws>-blue``  validated defensive lessons only (promoted rules and the
-    incidents they were proven against). This is what the guard is allowed to learn from.
+    their category and action). This is what the guard is allowed to learn from.
   * ``<prefix>-<ws>-red``   raw incidents and red-team lineage (which mutations worked).
     Never consulted by the guard directly, so an attacker cannot poison the defender's
     memory by getting text retained.
 
-The guard's hot path uses a local similarity index over validated lessons, so a
-decision never waits on the network. Hindsight recall/reflect is used where latency is
-acceptable: investigation, rule proposals, and the semantic second opinion. Every call
-has a timeout and a local fallback, so the product works offline at a venue.
+The local index enforces strong matches offline. For uncertain matches the guard
+can ask Hindsight for evidence tied to a still-active approved document.
 """
 
 from __future__ import annotations
@@ -88,6 +86,8 @@ class FirebreakMemory:
         self._writes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hindsight-write")
         self._writer: Any = None
         self._setup_lock = threading.Lock()
+        self._decision_slot = threading.Lock()
+        self.decision_timeout = getattr(s, "HINDSIGHT_DECISION_TIMEOUT_MS", 3500) / 1000
         self._synced: dict[str, set[str]] = {}
         self._slots = threading.BoundedSemaphore(128)
         self._stop = threading.Event()
@@ -243,7 +243,9 @@ class FirebreakMemory:
                 log.warning("Lesson sync failed: %s", type(future.exception()).__name__)
                 self._record(bank, "sync", "Recovery needed", time.perf_counter(), "local-fallback")
 
-        self._writes.submit(batch).add_done_callback(report_failure)
+        future = self._writes.submit(batch)
+        future.add_done_callback(report_failure)
+        return future
 
     def _refresh_threat_picture(self, ws: str) -> None:
         t0 = time.perf_counter()
@@ -317,7 +319,48 @@ class FirebreakMemory:
         with self._lock:
             lessons = list(self._lessons.get(ws, []))
         scored = sorted(((cosine(q, les.vec), les) for les in lessons), key=lambda x: x[0], reverse=True)[:k]
-        return [{"lesson_id": les.id, "rule_id": les.rule_id, "threat_class": les.threat_class, "score": round(s, 3), "text": les.text[:160]} for s, les in scored if s > 0]
+        words = set(tokens(text))
+        return [{"lesson_id": les.id, "rule_id": les.rule_id, "threat_class": les.threat_class,
+                 "score": round(s, 3), "shared": len(words.intersection(tokens(les.text))),
+                 "text": les.text[:160]} for s, les in scored if s > 0]
+
+    def confirm_lesson(self, ws: str, hit: dict[str, Any]) -> dict[str, Any]:
+        """Only cloud evidence from the matching active document may escalate a decision."""
+        bank = self.bank(ws, "blue")
+        key, category = hit["rule_id"], hit["threat_class"]
+        doc = "lesson-" + key
+        trace = dict(bank=bank, rule_id=key, document=doc, similarity=hit["score"],
+                     status="offline", fact_id=None, latency_ms=0.0)
+        if not self._client:
+            return trace
+        if not self._decision_slot.acquire(blocking=False):
+            return dict(trace, status="busy")
+        start = time.perf_counter()
+        try:
+            # Requests can contain private data. Only query by the approved category.
+            result = self._call(lambda: self._client.recall(
+                bank_id=bank, query=f"Approved defensive rules for {category.replace('_', ' ')}",
+                tags=["validated", category], tags_match="all_strict", budget="low", max_tokens=2048,
+            ), timeout=self.decision_timeout)
+            trace["status"] = "no_match"
+            for fact in result.results:
+                if (getattr(fact, "document_id", None) != doc or not fact.id
+                        or not {"validated", category, doc}.issubset(fact.tags or [])):
+                    continue
+                with self._lock:
+                    active = any(x.rule_id == key and x.threat_class == category
+                                 for x in self._lessons.get(ws, []))
+                if active:
+                    trace.update(status="confirmed", fact_id=str(fact.id))
+                break
+        except Exception as exc:
+            trace["status"] = "timeout" if isinstance(exc, TimeoutError) else "unavailable"
+        finally:
+            self._decision_slot.release()
+        trace["latency_ms"] = round((time.perf_counter() - start) * 1000, 1)
+        mode = "hindsight" if trace["status"] in ("confirmed", "no_match") else "local-fallback"
+        self._record(bank, "decision_recall", f"{key} · {trace['status']}", start, mode)
+        return trace
 
     def recall(self, ws: str, query: str, kind: str = "blue", budget: str = "low") -> list[dict[str, Any]]:
         bank = self.bank(ws, kind)

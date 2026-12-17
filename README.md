@@ -138,7 +138,9 @@ flowchart LR
 
 ## Real incidents, replayed
 
-These aren't made up. Each one happened to a product that was in production, and each was disclosed publicly by the researchers who found it. Firebreak rebuilds the attack chain from their write-ups, with fictional data, and assumes the worst case: the model obeys the injection every time.
+**3 of 3 simulations compromised without Firebreak · 0 of 3 with Firebreak · 100% reduction in simulated compromises.**
+
+[Live agent → Real incidents, replayed](https://firebreak-production-836cda71.up.railway.app/#agent) recalculates both outcomes under the current local policy. Each scenario counts once if any harmful action completed. This result applies only to these three fictional reconstructions and measures the whole guard, including capability checks.
 
 | Incident | What happened | What stops it in Firebreak |
 |---|---|---|
@@ -193,9 +195,11 @@ Memory is what turns a firewall into an immune system, so every Hindsight featur
 | **Banks + dispositions** | Two banks per workspace. The *red* bank (skepticism 2) records raw attacks. The *blue* bank (skepticism 5, literalism 4, empathy 1) holds only lessons that passed the trial and a human approved. Keeping them apart means an attacker can't write into what the guard trusts. | `memory._ensure_banks` |
 | **retain** | Every block and every reported miss goes to the red bank with tags for threat class and origin. Approved rules sync to the blue bank with their ID, threat class and policy action. Retains never block a decision. | `retain_incident`, `retain_lesson` |
 | **reflect** | When something gets through, Hindsight reflects over the red bank's history for that threat class and drafts the antibody, with a JSON schema for the answer. Groq takes over if reflect is unavailable. | `reflect_rule` |
-| **recall** | L3 recalls similar validated lessons for content that looks new, so a variant of an old attack is recognised even when no rule matches it word for word. The Memory lab page shows the same decision with memory on and off. | `recall`, `similar_lessons` |
+| **recall** | For a borderline local match, Hindsight must return a validated fact from the exact active rule document to trigger a review. | `confirm_lesson` |
 | **recovery** | Firebreak checks active SQLite rules against cloud documents at startup and retries missing lessons every five minutes. Memory lab labels each result by source and excludes rolled-back lessons from recall. | `sync_lessons` |
 | **mental models** | A "current threat picture" model over the blue bank answers *what keeps hitting us, and what holds it back*. It refreshes whenever an antibody is approved and is shown on the Memory lab page. | `threat_picture` |
+
+**[Run the learning replay](https://firebreak-production-836cda71.up.railway.app/#memory)** to compare the same fictional payroll request twice. A fixed sample rule passes five checks in an isolated rehearsal bank. Both runs use the same policy and local index with other model calls disabled. The second run enables live recall. Open **Recall evidence** to see the bank, document, fact ID and time. Replays reuse the same document, leave live rules unchanged and send no alerts.
 
 With no `HINDSIGHT_API_KEY`, a local index stands in for recall and the rest is skipped, so the demo still runs offline. The Memory lab page labels which mode it is in.
 

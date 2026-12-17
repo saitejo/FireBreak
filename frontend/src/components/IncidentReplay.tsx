@@ -64,12 +64,14 @@ const Side: React.FC<{ label: string; r: Replay | null; shown: number; busy: boo
 
 export const IncidentReplay: React.FC<{ toast: (m: string) => void }> = ({ toast }) => {
   const [list, setList] = useState<Record<string, RealIncident>>({});
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.incidentComparison>> | null>(null);
   const [pick, setPick] = useState('echoleak');
   const [runs, setRuns] = useState<[Replay | null, Replay | null]>([null, null]);
   const [shown, setShown] = useState(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    api.incidentComparison().then(setStats).catch(() => setStats(null));
     api.realIncidents().then(setList).catch(() => undefined);
   }, []);
 
@@ -80,6 +82,7 @@ export const IncidentReplay: React.FC<{ toast: (m: string) => void }> = ({ toast
     try {
       const [a, b] = await Promise.all([api.replay(pick, false), api.replay(pick, true)]);
       setRuns([a, b]);
+      api.incidentComparison().then(setStats).catch(() => setStats(null));
       for (let i = 1; i <= Math.max(a.trace.length, b.trace.length); i++) {
         setShown(i);
         await sleep(420);
@@ -112,6 +115,17 @@ export const IncidentReplay: React.FC<{ toast: (m: string) => void }> = ({ toast
           )}
         </button>
       </div>
+      {stats && (
+        <section aria-label="Replay results" className="mt-5 py-4" style={{borderBlock: '1px solid var(--border)'}}>
+          <div className="flex flex-wrap gap-x-10 gap-y-3">
+            <div><span className="label">Without Firebreak</span><h2>{stats.without}/{stats.cases.length} compromised</h2></div>
+            <div><span className="label">With Firebreak</span><h2>{stats.with_guard}/{stats.cases.length} compromised</h2></div>
+            {stats.reduction !== null && <div><span className="label">Change in compromises</span>
+              <h2 style={{color:'var(--accent)'}}>{Math.abs(stats.reduction)}% {stats.reduction < 0 ? 'increase' : 'reduction'}</h2></div>}
+          </div>
+          <small className="block mt-2">Paired simulations using local policy v{stats.policy}. These results cover only the {stats.cases.length} scenarios below.</small>
+        </section>
+      )}
       <div className="grid gap-3 mt-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
         {ORDER.filter((k) => list[k]).map((k) => (
           <button
@@ -147,8 +161,8 @@ export const IncidentReplay: React.FC<{ toast: (m: string) => void }> = ({ toast
           </small>
         </div>
       )}
-      <div className="grid gap-4 mt-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))' }}>
-        <Side label="As it happened" r={runs[0]} shown={shown} busy={busy} guarded={false} />
+      <div className="grid gap-4 mt-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}>
+        <Side label="Without Firebreak" r={runs[0]} shown={shown} busy={busy} guarded={false} />
         <Side label="With Firebreak" r={runs[1]} shown={shown} busy={busy} guarded />
       </div>
     </div>

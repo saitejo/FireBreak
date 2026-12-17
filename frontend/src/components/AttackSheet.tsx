@@ -1,3 +1,4 @@
+import { MemoryEvidence } from './LearningReplay';
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { Checkpoint, GuardResult, Rule } from '../types';
@@ -164,6 +165,7 @@ export const AttackSheet: React.FC<{ open: boolean; onClose: () => void; onChang
                 </div>
               ))}
             </dl>
+            {result.memory_trace && <MemoryEvidence trace={result.memory_trace} />}
             {result.findings.length > 0 && (
               <div className="mt-2">
                 {result.findings.map((f, i) => (

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     HINDSIGHT_API_KEY: str = ""
     HINDSIGHT_BANK_PREFIX: str = "firebreak"
     HINDSIGHT_TIMEOUT_MS: int = 400
+    HINDSIGHT_DECISION_TIMEOUT_MS: int = 3500
 
     # Groq (semantic judge, red-team mutator, rule proposer)
     GROQ_API_KEY: str = ""
