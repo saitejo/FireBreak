@@ -1,6 +1,6 @@
 # Hack With Hyderabad 4.0 — Setup, Keys & Verified SDK Info (`FIREBREAK`)
 
-> Reference this file alongside [README.md](./README.md) and [BUILD_PROMPT.md](./BUILD_PROMPT.md) before writing code.
+> Setup notes for the event: accounts, keys to create, and SDK details we verified.
 
 ---
 

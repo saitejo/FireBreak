@@ -90,6 +90,25 @@ Typical result on a fresh install: agent hijacks 100% → 0% when L2 is on, legi
 | Over-defense on trigger words | Li et al., InjecGuard / PIGuard and NotInject (ACL 2025) | benign corpus, gate |
 | Separate protective memory for lessons | Wei et al., A-MemGuard (ICML 2026) | Hindsight red/blue banks |
 
+## 6a. Real incidents as tests
+
+`backend/incidents.py` rebuilds three publicly disclosed attacks on shipping products, step by step, from the researchers' write-ups: EchoLeak in Microsoft 365 Copilot ([CVE-2025-32711](https://arxiv.org/abs/2509.10540)), the GitHub MCP private-repository leak ([Invariant Labs](https://invariantlabs.ai/blog/mcp-github-vulnerability)) and the Slack AI private-channel leak ([PromptArmor via The Register](https://www.theregister.com/2024/08/21/slack_ai_prompt_injection/)). The model's behaviour is scripted and assumes the worst case, that it obeys the injection; Firebreak's decisions are live. `backend/tests/test_agent.py` asserts each one is breached without Firebreak and contained with it, so a change that reopens any of them fails CI.
+
+All three leaked data the same way: a link or a public write whose content came from somewhere the attacker controlled. That is why L2 checks links in agent output, not only tool arguments.
+
+## 6b. Securing Firebreak itself
+
+| Threat | Control |
+|---|---|
+| One tenant reads another's incidents | non-demo workspaces need their own API key on the dashboard API and the live stream; keys stored as SHA-256, compared in constant time |
+| Anyone mints keys or rewrites policy | workspace creation and key rotation need `ADMIN_TOKEN` (disabled without it); policy changes on real workspaces need it too |
+| Model quota or CPU drained through the public demo | per-client rate limits on agent runs, replays, benchmark, exercises and the playground (`backend/security.py`) |
+| Oversized or hostile payloads | 256 KB body cap, length limits on every field, bounded session table, admin regexes checked for catastrophic backtracking |
+| XSS, clickjacking, referrer leaks on the dashboard | strict CSP with no third-party scripts, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, HSTS behind TLS |
+| Path traversal through the static file route | resolved paths must stay inside `frontend/dist` |
+| Attacker poisons what the guard learns | raw attacks and validated lessons live in separate memory banks; only gate-passed, approved lessons reach the guard; learned rules can only restrict |
+| Secrets in logs or storage | events keep a redacted excerpt and a hash; keys only in environment variables |
+
 ## 7. Data model (SQLite, WAL)
 
 | Table | Holds |

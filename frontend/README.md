@@ -1,32 +1,19 @@
-# React + TypeScript + Vite
+# Firebreak dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + Vite + Tailwind 4. The API serves the built files from `dist/`, so in production there is one container.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci
+npm run dev      # http://localhost:5173, proxies /api, /v1 and /ws to the API on :8000
+npm run build    # type-checks, then builds to dist/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+| Path | What it is |
+|---|---|
+| `src/App.tsx` | navigation, theme, live WebSocket, boot screen |
+| `src/pages/` | one file per page: Overview, Live agent, Threats, Immune lab, Policies, Memory lab, Audit log, Connect |
+| `src/components/SystemMap.tsx` | the live architecture map; packets are animated along SVG paths with `requestAnimationFrame` |
+| `src/components/IncidentReplay.tsx` | real incidents replayed with and without Firebreak |
+| `src/api.ts`, `src/types.ts` | typed client for the HTTP API |
+
+Colours come from CSS variables in `src/index.css`, so light, dark and system themes share one set of components.
