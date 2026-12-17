@@ -147,7 +147,7 @@ export interface Overview {
   learned_active: number;
   pending_approval: number;
   open_incidents: number;
-  memory: { mode: string; banks: string[]; validated_lessons: number; red_observations: number };
+  memory: { mode: string; banks: string[]; validated_lessons: number; synced_lessons?: number; red_observations: number };
   integrations: { hindsight: string; groq: boolean; band: boolean; webhook: boolean };
   arena: { running: boolean; rounds: Round[] };
 }
@@ -235,7 +235,7 @@ export interface SystemStats {
   policy_version: number;
   core_rules: number;
   tool_policies: number;
-  memory: { mode: string; banks: string[]; validated_lessons: number; red_observations: number };
+  memory: { mode: string; banks: string[]; validated_lessons: number; synced_lessons?: number; red_observations: number };
   semantic_judge: boolean;
   alerts: { channels: string[]; sent: number };
   regression_cases: { attack: number; benign: number };

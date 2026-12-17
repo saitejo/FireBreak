@@ -44,9 +44,31 @@ async def lifespan(app: FastAPI):
     minutes = get_settings().SCHEDULED_CAMPAIGN_MINUTES
     if minutes > 0:
         task = asyncio.create_task(_scheduled_red_team(minutes))
-    yield
-    if task:
-        task.cancel()
+    repair = asyncio.create_task(_recover_memory(fb))
+    try:
+        yield
+    finally:
+        tasks = [repair] + ([task] if task else [])
+        for running in tasks:
+            running.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.to_thread(fb.memory.close)
+
+
+async def _recover_memory(service: Firebreak) -> None:
+    while True:
+        await asyncio.sleep(300)
+        if service.memory.mode != "hindsight":
+            continue
+        try:
+            for workspace in await asyncio.to_thread(service.store.list_workspaces):
+                ws = workspace["id"]
+                status = service.memory.status(ws)
+                if status["synced_lessons"] < status["validated_lessons"]:
+                    rules = await asyncio.to_thread(service.store.list_rules, ws, "active")
+                    service.memory.sync_lessons(ws, rules)
+        except Exception:
+            log.warning("Memory reconciliation deferred until next cycle")
 
 
 async def _scheduled_red_team(minutes: int) -> None:
@@ -276,7 +298,8 @@ def rule_action(rule_id: str, action: Literal["approve", "reject", "rollback"], 
 @app.get("/api/memory")
 def memory(ws: str = Depends(dashboard_ws), q: str | None = None) -> dict[str, Any]:
     m = svc().memory
-    return {"status": m.status(ws), "ops": m.recent_ops(60), "recall": m.recall(ws, q) if q else None}
+    results = m.recall(ws, q) if q else None
+    return {"status": m.status(ws), "ops": m.recent_ops(60, ws), "recall": results}
 
 
 @app.get("/api/memory/threat-picture", dependencies=[Depends(limit("memory", 30))])

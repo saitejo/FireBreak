@@ -191,10 +191,10 @@ Memory is what turns a firewall into an immune system, so every Hindsight featur
 | Hindsight feature | What Firebreak does with it | Code |
 |---|---|---|
 | **Banks + dispositions** | Two banks per workspace. The *red* bank (skepticism 2) records raw attacks. The *blue* bank (skepticism 5, literalism 4, empathy 1) holds only lessons that passed the trial and a human approved. Keeping them apart means an attacker can't write into what the guard trusts. | `memory._ensure_banks` |
-| **retain** | Every block and every reported miss goes to the red bank with tags for threat class and origin. Approved antibodies go to the blue bank with their rationale and the attack they were proven against. Retains never block a decision. | `retain_incident`, `retain_lesson` |
+| **retain** | Every block and every reported miss goes to the red bank with tags for threat class and origin. Approved rules sync to the blue bank with their ID, threat class and policy action. Retains never block a decision. | `retain_incident`, `retain_lesson` |
 | **reflect** | When something gets through, Hindsight reflects over the red bank's history for that threat class and drafts the antibody, with a JSON schema for the answer. Groq takes over if reflect is unavailable. | `reflect_rule` |
 | **recall** | L3 recalls similar validated lessons for content that looks new, so a variant of an old attack is recognised even when no rule matches it word for word. The Memory lab page shows the same decision with memory on and off. | `recall`, `similar_lessons` |
-| **directives** | Each approved antibody also becomes a directive on the blue bank, so every later reflect follows what was already learned. | `retain_lesson` |
+| **recovery** | Firebreak checks active SQLite rules against cloud documents at startup and retries missing lessons every five minutes. Memory lab labels each result by source and excludes rolled-back lessons from recall. | `sync_lessons` |
 | **mental models** | A "current threat picture" model over the blue bank answers *what keeps hitting us, and what holds it back*. It refreshes whenever an antibody is approved and is shown on the Memory lab page. | `threat_picture` |
 
 With no `HINDSIGHT_API_KEY`, a local index stands in for recall and the rest is skipped, so the demo still runs offline. The Memory lab page labels which mode it is in.

@@ -16,12 +16,13 @@ has a timeout and a local fallback, so the product works offline at a venue.
 from __future__ import annotations
 
 import logging
+import hashlib
 import math
 import re
 import threading
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -82,7 +83,15 @@ class FirebreakMemory:
         self.timeout = s.HINDSIGHT_TIMEOUT_MS / 1000
         self._client: Any = None
         self.mode = "local"
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hindsight")
+        # The sync SDK owns an asyncio session. Never move a client across event loops.
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hindsight-read")
+        self._writes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hindsight-write")
+        self._writer: Any = None
+        self._setup_lock = threading.Lock()
+        self._synced: dict[str, set[str]] = {}
+        self._slots = threading.BoundedSemaphore(128)
+        self._stop = threading.Event()
+        self._recovering: set[str] = set()
         self._lock = threading.Lock()
         self._lessons: dict[str, list[Lesson]] = {}
         self._red: dict[str, list[str]] = {}
@@ -93,7 +102,9 @@ class FirebreakMemory:
             try:
                 from hindsight_client import Hindsight
 
-                self._client = Hindsight(base_url=s.HINDSIGHT_BASE_URL, api_key=s.HINDSIGHT_API_KEY, timeout=10.0, max_attempts=1)
+                options = dict(base_url=s.HINDSIGHT_BASE_URL, api_key=s.HINDSIGHT_API_KEY, max_attempts=1)
+                self._client = self._pool.submit(Hindsight, **options, timeout=15.0).result()
+                self._writer = self._writes.submit(Hindsight, **options, timeout=45.0).result()
                 self.mode = "hindsight"
             except Exception as exc:  # pragma: no cover - import/config failure
                 log.warning("Hindsight unavailable, using local memory: %s", exc)
@@ -115,9 +126,25 @@ class FirebreakMemory:
 
     def _call(self, fn: Callable[[], Any], timeout: float | None = None) -> Any:
         fut = self._pool.submit(fn)
-        return fut.result(timeout=timeout or self.timeout)
+        try:
+            return fut.result(timeout=timeout or self.timeout)
+        except TimeoutError:
+            fut.cancel()
+            raise
+
+    def close(self):
+        self._stop.set()
+        for pool, client in ((self._writes, self._writer), (self._pool, self._client)):
+            if client:
+                pool.submit(client.close)
+            pool.shutdown(wait=True)
+
 
     def _ensure_banks(self, ws: str) -> None:
+        with self._setup_lock:
+            self._initialize(ws)
+
+    def _initialize(self, ws: str) -> None:
         if self._client is None or ws in self._banks_ready:
             return
         specs = {
@@ -158,26 +185,70 @@ class FirebreakMemory:
         vec = _vec(attack_text)
         with self._lock:
             self._lessons.setdefault(ws, []).append(Lesson(lesson_id, attack_text, threat_class, rule.get("id"), vec))
-        content = (
-            f"Validated defensive lesson {rule.get('id')} for {threat_class}. "
-            f"Rule '{rule.get('name')}' ({rule.get('action')}) matches: {rule.get('patterns')}. "
-            f"Rationale: {rule.get('rationale')}. Proven against: {attack_text[:600]}"
-        )
-        self._remote_retain(ws, self.bank(ws, "blue"), content, "validated_lesson", [threat_class, "validated"])
-        if self._client is not None:
-            try:
-                self._call(lambda: self._client.create_directive(
-                    bank_id=self.bank(ws, "blue"), name=rule.get("id", "rule"),
-                    content=f"Treat inputs resembling '{attack_text[:160]}' as {threat_class}; required action: {rule.get('action')}.",
-                ), timeout=5)
-            except Exception as exc:
-                log.debug("create_directive failed: %s", exc)
-            self._pool.submit(self._refresh_threat_picture, ws)
+        self.sync_lessons(ws, [dict(rule, threat_class=threat_class)], discover=False)
+
+    def sync_lessons(self, ws, rules, discover=True):
+        """Active rules in SQLite are the durable source for restart recovery."""
+        if not rules or not self._writer:
+            return
+        bank = self.bank(ws, "blue")
+
+        if discover:
+            with self._lock:
+                if ws in self._recovering:
+                    return
+                self._recovering.add(ws)
+
+        def batch():
+            if self._stop.is_set():
+                return
+            self._ensure_banks(ws)
+            if discover:
+                existing = set()
+                try:
+                    cursor = None
+                    while True:
+                        page = self._writer.list_documents(bank_id=bank, limit=100, cursor=cursor)
+                        existing.update(doc.id for doc in page.items if doc.memory_unit_count)
+                        if not page.next_cursor or page.next_cursor == cursor:
+                            break
+                        cursor = page.next_cursor
+                except Exception as exc:
+                    log.warning("Cloud inventory unavailable: %s", type(exc).__name__)
+                with self._lock:
+                    self._synced[ws] = existing
+            changed = False
+            for rule in rules:
+                key = rule["id"]
+                doc = "lesson-" + key
+                with self._lock:
+                    if doc in self._synced.get(ws, set()) or not any(x.rule_id == key for x in self._lessons.get(ws, [])):
+                        continue
+                # Only controlled metadata. Never put attacker-supplied text into a directive.
+                category = rule["threat_class"]
+                content = (f"Firebreak validated defensive lesson {key}. The {ws} workspace "
+                           f"approved a rule for {category.replace('_', ' ')}. "
+                           f"The policy action for matching requests is {rule['action']}.")
+                if self._persist(bank, doc, content, "validated_lesson", [category, "validated", doc]):
+                    with self._lock:
+                        self._synced.setdefault(ws, set()).add(doc)
+                    changed = True
+            if changed and not self._stop.is_set():
+                self._refresh_threat_picture(ws)
+        def report_failure(future):
+            if discover:
+                with self._lock:
+                    self._recovering.discard(ws)
+            if not future.cancelled() and future.exception():
+                log.warning("Lesson sync failed: %s", type(future.exception()).__name__)
+                self._record(bank, "sync", "Recovery needed", time.perf_counter(), "local-fallback")
+
+        self._writes.submit(batch).add_done_callback(report_failure)
 
     def _refresh_threat_picture(self, ws: str) -> None:
         t0 = time.perf_counter()
         try:
-            self._client.refresh_mental_model(bank_id=self.bank(ws, "blue"), mental_model_id=THREAT_MODEL_ID)
+            self._writer.refresh_mental_model(bank_id=self.bank(ws, "blue"), mental_model_id=THREAT_MODEL_ID)
             self._record(self.bank(ws, "blue"), "mental_model", "refreshed: current threat picture", t0, "hindsight")
         except Exception as exc:
             log.debug("refresh_mental_model: %s", exc)
@@ -203,22 +274,41 @@ class FirebreakMemory:
         with self._lock:
             self._lessons.setdefault(ws, []).append(Lesson(lesson_id, text, threat_class, rule_id, _vec(text)))
 
+    def _persist(self, bank, doc, content, context, tags):
+        start = time.perf_counter()
+        for delay in (0, 1, 4):
+            if self._stop.wait(delay):
+                return False
+            try:
+                result = self._writer.retain(bank_id=bank, document_id=doc, content=content,
+                                             context=context, tags=tags, retain_async=False)
+                if not result.success:
+                    raise RuntimeError("Retention not acknowledged")
+                self._record(bank, "retain", doc, start, "hindsight")
+                return True
+            except Exception as exc:
+                status = getattr(exc, "status", None)
+                log.warning("Cloud write %s failed (%s, status %s)", doc, type(exc).__name__, status)
+                if status in (400, 401, 403, 422):
+                    break
+        self._record(bank, "retain", doc, start, "local-fallback")
+        return False
+
     def _remote_retain(self, ws: str, bank: str, content: str, context: str, tags: list[str]) -> None:
-        t0 = time.perf_counter()
-        if self._client is None:
-            self._record(bank, "retain", content, t0, "local")
+        doc = "incident-" + hashlib.sha256(content.encode()).hexdigest()
+        start = time.perf_counter()
+        if not self._writer or not self._slots.acquire(blocking=False):
+            self._record(bank, "retain", doc, start, "local" if not self._writer else "local-fallback")
             return
 
-        def work() -> None:
+        def work():
             try:
-                self._ensure_banks(ws)
-                self._client.retain(bank_id=bank, content=content, context=context, tags=tags, retain_async=True)
-                self._record(bank, "retain", content, t0, "hindsight")
-            except Exception as exc:
-                log.warning("Hindsight retain failed: %s", exc)
-                self._record(bank, "retain", content, t0, "local-fallback")
-
-        self._pool.submit(work)  # fire-and-forget: retains never block a decision
+                if not self._stop.is_set():
+                    self._ensure_banks(ws)
+                    self._persist(bank, doc, content, context, tags)
+            finally:
+                self._slots.release()
+        self._writes.submit(work)
 
     # -- reads -------------------------------------------------------------------
     def similar_lessons(self, ws: str, text: str, k: int = 3) -> list[dict[str, Any]]:
@@ -235,14 +325,27 @@ class FirebreakMemory:
         if self._client is not None:
             try:
                 self._ensure_banks(ws)
-                res = self._call(lambda: self._client.recall(bank_id=bank, query=query, budget=budget, max_tokens=1024), timeout=max(self.timeout, 1.5))
-                out = [{"id": r.id, "text": r.text, "type": r.type, "tags": r.tags or []} for r in res.results[:8]]
-                self._record(bank, "recall", f"{len(out)} memories for: {query[:80]}", t0, "hindsight")
-                return out
-            except (FutTimeout, Exception) as exc:
-                log.info("Hindsight recall fell back to local: %s", exc)
-        out = [{"id": les["lesson_id"], "text": les["text"], "type": "lesson", "tags": [les["threat_class"]], "score": les["score"]} for les in self.similar_lessons(ws, query, k=6)]
-        self._record(bank, "recall", f"{len(out)} local lessons for: {query[:80]}", t0, "local")
+                res = self._call(lambda: self._client.recall(bank_id=bank, query=query, budget=budget, max_tokens=1024), timeout=max(self.timeout, 8.0))
+                with self._lock:
+                    active = {"lesson-" + item.id for item in self._lessons.get(ws, [])}
+                out = []
+                for fact in res.results:
+                    tags = fact.tags or []
+                    doc = getattr(fact, "document_id", None)
+                    if kind == "blue" and doc not in active and not active.intersection(tags):
+                        continue
+                    out.append({"id": fact.id, "text": fact.text, "type": fact.type, "tags": tags, "source": "hindsight"})
+                    if len(out) == 8:
+                        break
+                self._record(bank, "recall", f"{len(out)} cloud matches", t0, "hindsight")
+                if out or kind != "blue":
+                    return out
+            except Exception as exc:
+                log.info("Hindsight recall fell back to local: %s", type(exc).__name__)
+        if kind != "blue":
+            return []
+        out = [{"source": "local", "id": les["lesson_id"], "text": les["text"], "type": "lesson", "tags": [les["threat_class"]], "score": les["score"]} for les in self.similar_lessons(ws, query, k=6)]
+        self._record(bank, "recall", f"{len(out)} local matches", t0, "local")
         return out
 
     def reflect_rule(self, ws: str, attack_text: str, threat_class: str) -> dict[str, Any] | None:
@@ -280,10 +383,11 @@ class FirebreakMemory:
             return {
                 "mode": self.mode,
                 "banks": [self.bank(ws, "blue"), self.bank(ws, "red")],
+                "synced_lessons": sum("lesson-" + item.id in self._synced.get(ws, set()) for item in self._lessons.get(ws, [])),
                 "validated_lessons": len(self._lessons.get(ws, [])),
                 "red_observations": len(self._red.get(ws, [])),
             }
 
-    def recent_ops(self, limit: int = 50) -> list[dict[str, Any]]:
+    def recent_ops(self, limit: int = 50, ws: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
-            return [op.__dict__ for op in self.ops[-limit:]][::-1]
+            return [op.__dict__ for op in reversed(self.ops) if ws is None or op.bank in (self.bank(ws,"blue"), self.bank(ws,"red"))][:limit]

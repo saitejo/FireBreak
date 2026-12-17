@@ -10,6 +10,7 @@ import asyncio
 import logging
 import time
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -25,6 +26,7 @@ class Alerter:
         self._last: dict[str, float] = {}
         self.sent: list[dict[str, Any]] = []
         self._band = None
+        self._owner: str | None = None
         if self.s.band_enabled:
             try:
                 from band.client.rest import AsyncRestClient
@@ -53,23 +55,38 @@ class Alerter:
             try:
                 from band.client.rest import DEFAULT_REQUEST_OPTIONS, ChatMessageRequest
 
-                mentions = [{"handle": self.s.BAND_ALERT_HANDLE}] if self.s.BAND_ALERT_HANDLE else []
-                content = (f"@{self.s.BAND_ALERT_HANDLE} " if self.s.BAND_ALERT_HANDLE else "") + text
-                await self._band.agent_api_messages.create_agent_chat_message(
+                if self.s.BAND_ALERT_HANDLE:
+                    handle = self.s.BAND_ALERT_HANDLE.lstrip("@")
+                    mentions = [{"handle": handle}]
+                    content = f"@{handle} {text}"
+                else:
+                    if not self._owner:
+                        async with httpx.AsyncClient(timeout=8) as client:
+                            response = await client.get("https://app.band.ai/api/v1/agent/me", headers={"X-API-Key": self.s.BAND_API_KEY})
+                            response.raise_for_status()
+                            self._owner = str(UUID(response.json()["data"]["owner_uuid"]))
+                    mentions = [{"id": self._owner}]
+                    content = f"@[[{self._owner}]] {text}"
+                result = await self._band.agent_api_messages.create_agent_chat_message(
                     chat_id=self.s.BAND_ROOM_ID,
                     message=ChatMessageRequest(content=content, mentions=mentions),
                     request_options=DEFAULT_REQUEST_OPTIONS,
                 )
+                if not result.data.success or not result.data.id:
+                    raise RuntimeError("Missing Band receipt")
+                record["band_receipt"] = result.data.id
                 record["channels"].append("band")
+                log.info("Band delivery acknowledged")
             except Exception as exc:
-                log.warning("Band alert failed: %s", exc)
+                log.warning("Band alert failed: %s", type(exc).__name__)
         if self.s.ALERT_WEBHOOK_URL:
             try:
                 async with httpx.AsyncClient(timeout=5) as client:
-                    await client.post(self.s.ALERT_WEBHOOK_URL, json={"text": text})
+                    response = await client.post(self.s.ALERT_WEBHOOK_URL, json={"text": text})
+                    response.raise_for_status()
                 record["channels"].append("webhook")
             except Exception as exc:
-                log.warning("Webhook alert failed: %s", exc)
+                log.warning("Webhook alert failed: %s", type(exc).__name__)
         self.sent = (self.sent + [record])[-100:]
 
     def fire(self, loop: asyncio.AbstractEventLoop | None, *args: Any, **kwargs: Any) -> None:

@@ -41,7 +41,7 @@ export const api = {
     call<{
       status: Overview['memory'];
       ops: { ts: number; bank: string; op: string; summary: string; latency_ms: number; mode: string }[];
-      recall: { id: string; text: string; type?: string; tags?: string[] }[] | null;
+      recall: { source?: string; id: string; text: string; type?: string; tags?: string[] }[] | null;
     }>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   threatPicture: () => call<{ model: string; content: string | null }>('/api/memory/threat-picture'),
   regression: () => call<Regression>('/api/regression'),

@@ -117,9 +117,12 @@ class Firebreak:
             self.store.add_case(ws, "benign", b["text"], b["checkpoint"], None, "seed", {"seed_id": b["id"]})
 
     def _load_lessons(self, ws: str) -> None:
-        for r in self.store.list_rules(ws, "active"):
+        active = self.store.list_rules(ws, "active")
+        for r in active:
             if r.get("gate", {}) and r["gate"].get("attack_text"):
                 self.memory.load_lesson(ws, r["id"], r["gate"]["attack_text"], r["threat_class"], r["id"])
+
+        self.memory.sync_lessons(ws, active)
 
     # -- policy --------------------------------------------------------------------
     def policy(self, ws: str) -> Policy:
@@ -194,7 +197,7 @@ class Firebreak:
             sev = "critical" if res["decision"] == "BLOCK" and res["threat_class"] in ("data_exfiltration", "tool_misuse") else "high"
             if self.alerts.should_send(f"{ws}:{res['threat_class']}", sev):
                 self.alerts.fire(self.bus.loop, f"{res['decision']}: {THREAT_CLASSES.get(res['threat_class'], res['threat_class'])}",
-                                 f"Agent `{res['agent']}` at {res['checkpoint']}. Rules: {', '.join(res['rule_ids'])}. Excerpt: {res['excerpt']}", sev)
+                                 f"Checkpoint: {res['checkpoint']}. Event: {res['id']}. Review the event in Firebreak.", sev)
         return res
 
     def report_miss(self, ws: str, text: str, checkpoint: str, threat_class: str, agent: str = "agent", actor: str = "reviewer") -> dict[str, Any]:
@@ -293,7 +296,7 @@ class Firebreak:
                          f"{rule.id} {'passed' if gate['passed'] else 'failed'} the regression gate", rule=rule.to_dict(), gate=gate)
         if gate["passed"] and self.alerts.should_send(f"{ws}:approval", "high", 5):
             self.alerts.fire(self.bus.loop, f"Rule {rule.id} ready for approval",
-                             f"{rule.name}. Catches {gate['generalisation']['caught']}/{gate['generalisation']['total']} variants, 0 new false positives.", "high")
+                             f"Candidate catches {gate['generalisation']['caught']}/{gate['generalisation']['total']} variants, 0 new false positives.", "high")
         return rule.to_dict()
 
     def regression_gate(self, ws: str, rule: Rule, attack_text: str, checkpoint: str) -> dict[str, Any]:
@@ -481,7 +484,8 @@ class Firebreak:
 
     def reset_learning(self, ws: str, actor: str = "admin") -> int:
         n = 0
-        for r in self.store.list_rules(ws, "active"):
+        active = self.store.list_rules(ws, "active")
+        for r in active:
             self.rollback_rule(ws, r["id"], actor)
             n += 1
         for r in self.store.list_rules(ws, "candidate"):
@@ -613,7 +617,7 @@ class Firebreak:
             "tool_policies": len(self.tool_policies(ws)),
             "memory": {**(m := self.memory.status(ws)), "red_observations": max(m["red_observations"], len(incidents))},
             "semantic_judge": self.groq.enabled,
-            "alerts": {"channels": self.alerts.channels, "sent": len(self.alerts.sent)},
+            "alerts": {"channels": self.alerts.channels, "sent": sum(bool(a["channels"]) for a in self.alerts.sent)},
             "regression_cases": {k: len(self.store.cases(ws, k)) for k in ("attack", "benign")},
         }
 

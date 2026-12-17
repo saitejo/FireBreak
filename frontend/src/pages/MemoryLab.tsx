@@ -36,7 +36,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
       setCases(c);
       setSel((s) => s ?? c[0]?.id ?? null);
     }).catch(() => undefined);
-    api.memory().then(setMem).catch(() => undefined);
+    api.memory().then((next) => setMem((prev) => ({ ...next, recall: prev?.recall ?? null }))).catch(() => undefined);
     api.threatPicture().then((t) => setPicture(t.content)).catch(() => undefined);
   }, [tick]);
 
@@ -84,7 +84,14 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   };
   const search = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMem(await api.memory(q.trim() || undefined));
+    setBusy('recall');
+    try {
+      setMem(await api.memory(q.trim() || undefined));
+    } catch {
+      toast('Recall failed. Please try again.');
+    } finally {
+      setBusy(null);
+    }
   };
 
   return (
@@ -183,20 +190,20 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             Hindsight memory <small className="muted">{mem?.status.mode === 'hindsight' ? 'cloud' : 'local fallback'}</small>
           </h2>
           <p>
-            Two banks per workspace. The blue bank only holds lessons that passed the gate and a human approved, so attackers cannot poison the defender's memory.
+            The blue bank stores validated lessons. Incident reports stay in a separate red bank.
           </p>
           <form onSubmit={search} className="flex gap-2 mt-3">
             <label className="search">
               <span aria-hidden>⌕</span>
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Recall a lesson, e.g. compliance review" aria-label="Recall" />
             </label>
-            <button type="submit">Recall</button>
+            <button type="submit" disabled={busy !== null}>{busy === 'recall' ? 'Recalling…' : 'Recall'}</button>
           </form>
           <div className="mt-3">
             {mem?.recall?.length === 0 && <div className="empty">No matching lessons.</div>}
             {mem?.recall?.map((r) => (
               <div key={r.id} className="row" style={{ alignItems: 'flex-start' }}>
-                <span className="text-sm">{r.text}</span>
+                <span className="text-sm"><small className="label">{r.source === 'hindsight' ? 'Hindsight Cloud' : 'Local index'}</small><br />{r.text}</span>
               </div>
             ))}
           </div>
@@ -207,6 +214,10 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
               <dt className="flex-1">Validated lessons (blue)</dt>
               <dd>{mem?.status.validated_lessons ?? overview?.memory.validated_lessons ?? 0}</dd>
             </div>
+            {mem?.status.mode === 'hindsight' && <div className="row">
+              <dt className="flex-1">Synced to Hindsight</dt>
+              <dd>{mem.status.synced_lessons ?? 0} / {mem.status.validated_lessons}</dd>
+            </div>}
             <div className="row">
               <dt className="flex-1">Attack observations (red)</dt>
               <dd>{mem?.status.red_observations ?? 0}</dd>
@@ -227,7 +238,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                   {o.op}
                 </span>
                 <span className="text-sm flex-1 min-w-0" style={{ overflowWrap: 'anywhere' }}>
-                  {o.summary}
+                  {o.summary} · {o.mode}
                 </span>
                 <time className="mono">{timeAgo(o.ts)}</time>
               </div>
