@@ -254,7 +254,7 @@ def learn(incident_id: str, ws: str = Depends(dashboard_ws), actor: str = Depend
     try:
         return svc().propose_rule(ws, incident_id)
     except (KeyError, ValueError) as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/rules")
@@ -269,13 +269,19 @@ def rule_action(rule_id: str, action: Literal["approve", "reject", "rollback"], 
     try:
         return fn(ws, rule_id, actor)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/memory")
 def memory(ws: str = Depends(dashboard_ws), q: str | None = None) -> dict[str, Any]:
     m = svc().memory
     return {"status": m.status(ws), "ops": m.recent_ops(60), "recall": m.recall(ws, q) if q else None}
+
+
+@app.get("/api/memory/threat-picture", dependencies=[Depends(limit("memory", 30))])
+def threat_picture(ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    """Hindsight's mental model over validated lessons; null on local memory."""
+    return {"model": "threat-picture", "content": svc().memory.threat_picture(ws)}
 
 
 @app.get("/api/regression")

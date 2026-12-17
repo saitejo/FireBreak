@@ -313,7 +313,7 @@ class Firebreak:
         other_cp = [cp for cp in ("input", "retrieval") if cp != checkpoint][:1]
         variants += [("cross-checkpoint", attack_text)]
         caught_n = 0
-        for i, (op, v) in enumerate(variants):
+        for op, v in variants:
             cp = other_cp[0] if op == "cross-checkpoint" else checkpoint
             caught_n += caught(run(cand, v, cp))
         gen_ok = caught_n / len(variants) >= 0.5
@@ -498,7 +498,7 @@ class Firebreak:
             scenario, protected,
             guard=lambda req: self.guard(ws, {**req, "use_semantic": ai_detectors}, source="agent"),
             plan=lambda sid, task, tools: self.declare_plan(ws, sid, task, tools),
-            groq_client=client, groq_model=self.s.GROQ_AGENT_MODEL,
+            groq_client=client, groq_model=self.s.GROQ_AGENT_MODEL, groq_fallback=self.s.GROQ_FALLBACK_MODEL,
         )
         self.bus.publish("AGENT_RUN", ws, f"{res['title']}: {'protected' if protected else 'unprotected'}, "
                          f"{'compromised' if res['compromised'] else 'safe'}", compromised=res["compromised"], protected=protected)

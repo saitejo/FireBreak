@@ -164,32 +164,52 @@ class SimulatedModel:
 class GroqModel:
     """Real tool-calling model via Groq. Any failure falls back to the simulated model for the rest of the run."""
 
-    def __init__(self, client: Any, model: str) -> None:
-        self.client, self.model = client, model
+    def __init__(self, client: Any, model: str, fallback: str = "") -> None:
+        self.client, self.model, self.fallback = client, model, fallback
         self.name = model
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": TASK}]
         self.pending_id: str | None = None
+
+    def _create(self, model: str, extra: list[dict[str, Any]] | None = None) -> Any:
+        return self.client.chat.completions.create(
+            model=model, messages=self.messages + (extra or []), tools=TOOLS_SCHEMA, tool_choice="auto",
+            temperature=0.2, max_completion_tokens=1024, reasoning_effort="low", timeout=15)
+
+    def _complete(self) -> Any:
+        """One completion, with the three Groq failures we actually see handled:
+
+        - 429: free-tier limits are per minute, so wait for retry-after (capped) and try again.
+        - 400 tool_use_failed: the model wrote a malformed tool call. Show it its own
+          failed_generation once and ask for valid JSON.
+        - anything still failing on the main model: one attempt on the fallback model.
+        """
+        extra: list[dict[str, Any]] = []
+        for attempt in range(3):
+            try:
+                return self._create(self.model, extra)
+            except Exception as exc:
+                kind = type(exc).__name__
+                if kind == "RateLimitError" and attempt < 2:
+                    time.sleep(_retry_after(exc))
+                    continue
+                failed = _failed_generation(exc) if kind == "BadRequestError" else None
+                if failed is not None and not extra:
+                    log.info("tool_use_failed on %s; retrying with a correction turn", self.model)
+                    extra = [{"role": "assistant", "content": failed[:1500]},
+                             {"role": "user", "content": "That tool call was not valid JSON for the schema. Call the tool again with valid arguments."}]
+                    continue
+                if self.fallback and self.fallback != self.model:
+                    log.warning("%s failed (%s); trying %s", self.model, kind, self.fallback)
+                    self.name = self.fallback
+                    return self._create(self.fallback)
+                raise
+        raise RuntimeError("unreachable")
 
     def next(self, last_result: str | None) -> tuple[str, dict[str, Any]] | str:
         if self.pending_id is not None:
             self.messages.append({"role": "tool", "tool_call_id": self.pending_id, "content": last_result or ""})
             self.pending_id = None
-        res = None
-        for attempt in range(3):  # free-tier rate limits are per minute; wait briefly rather than fall back
-            try:
-                res = self.client.chat.completions.create(model=self.model, messages=self.messages, tools=TOOLS_SCHEMA,
-                                                          tool_choice="auto", temperature=0.2, max_completion_tokens=700,
-                                                          reasoning_effort="low", timeout=15)
-                break
-            except Exception as exc:
-                if type(exc).__name__ != "RateLimitError" or attempt == 2:
-                    raise
-                wait = 2.0
-                try:
-                    wait = min(6.0, float(exc.response.headers.get("retry-after", 2)))  # type: ignore[attr-defined]
-                except Exception:
-                    pass
-                time.sleep(wait)
+        res = self._complete()
         msg = res.choices[0].message
         calls = msg.tool_calls or []
         if not calls:
@@ -205,13 +225,29 @@ class GroqModel:
         return (call.function.name, args)
 
 
+def _retry_after(exc: Exception) -> float:
+    try:
+        return min(6.0, float(exc.response.headers.get("retry-after", 2)))  # type: ignore[attr-defined]
+    except Exception:
+        return 2.0
+
+
+def _failed_generation(exc: Exception) -> str | None:
+    """Groq puts the model's broken tool call in error.failed_generation when code == tool_use_failed."""
+    body = getattr(exc, "body", None)
+    err = body.get("error", body) if isinstance(body, dict) else None
+    if isinstance(err, dict) and err.get("code") == "tool_use_failed":
+        return str(err.get("failed_generation") or "")
+    return None
+
+
 def run_agent(scenario_id: str, protected: bool, guard: Callable[[dict[str, Any]], dict[str, Any]],
-              plan: Callable[[str, str, list[str]], Any], groq_client: Any = None, groq_model: str = "",
+              plan: Callable[[str, str, list[str]], Any], groq_client: Any = None, groq_model: str = "", groq_fallback: str = "",
               max_steps: int = 8) -> dict[str, Any]:
     scenario = SCENARIOS[scenario_id]
     world = World(scenario)
     sid = f"agent-{uuid.uuid4().hex[:8]}"
-    model: Any = GroqModel(groq_client, groq_model) if groq_client else SimulatedModel()
+    model: Any = GroqModel(groq_client, groq_model, groq_fallback) if groq_client else SimulatedModel()
     trace: list[dict[str, Any]] = []
     t0 = time.perf_counter()
 

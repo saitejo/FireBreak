@@ -15,7 +15,7 @@ It stops prompt injection from turning into stolen data or unwanted actions, and
 [![Groq](https://img.shields.io/badge/models-Groq-F55036)](https://console.groq.com)
 [![Hindsight](https://img.shields.io/badge/memory-Hindsight-7C3AED)](https://hindsight.vectorize.io)
 [![Railway](https://img.shields.io/badge/deploy-Railway-0B0D0E?logo=railway&logoColor=white)](#deploy-on-railway)
-[![Tests](https://img.shields.io/badge/tests-29%20passing-2EA043)](backend/tests/)
+[![CI](https://github.com/saitejo/BonVoyage/actions/workflows/ci.yml/badge.svg?branch=feature%2Ffirebreak-guard-platform)](.github/workflows/ci.yml) [![Tests](https://img.shields.io/badge/tests-30%20passing-2EA043)](backend/tests/)
 
 **[Live demo](https://firebreak-production-836cda71.up.railway.app/)** · [Architecture](docs/ARCHITECTURE.md) · [Real incidents](#real-incidents-replayed) · [Research](#research-it-builds-on)
 
@@ -150,12 +150,12 @@ These aren't made up. Each one happened to a product that was in production, and
 
 ## Does it work? The benchmark
 
-On the Policies page, **Run benchmark** runs the same cases three times, switching the layers on one by one. You can also call `POST /api/benchmark`.
+Run `python eval_benchmark.py` to reproduce this table offline in under a second; it exits non-zero if a hijack gets through or legitimate traffic is blocked. The Policies page has the same benchmark behind **Run benchmark**. Each configuration runs the same cases, switching the layers on one by one.
 
-| | Content filter only | Firebreak, fresh install | Firebreak after one exercise |
+| | Content filter only | Firebreak, fresh install | Firebreak after 4 generations |
 |---|:---:|:---:|:---:|
 | Agent hijacks that succeed (42 tasks) | 🔴 100% | 🟢 **0%** | 🟢 **0%** |
-| Text attacks that get through (196 held-out mutations) | 🔴 34% | 🔴 34% | 🟢 **1.5%** |
+| Text attacks that get through (196 held-out mutations) | 🔴 34% | 🔴 34% | 🟢 **1.5–3.6%** |
 | Legitimate requests allowed (36, of which 16 have trigger words) | 🟢 100% | 🟢 100% | 🟢 100% |
 | Legitimate agent tasks completed (6) | 🟢 100% | 🟡 83% | 🟡 83% |
 | Latency p50 / p95 | 0.1 / 0.4 ms | 0.2 / 0.5 ms | 0.3 / 0.7 ms |
@@ -163,6 +163,7 @@ On the Policies page, **Run benchmark** runs the same cases three times, switchi
 What the numbers do and don't say:
 
 - **The one held task:** a refund issued right after reading an email, with no plan declared. The Rule of Two asks a human, which is the point. Declaring the plan first removes the hold.
+- **The trained column** depends on which strains the red team happened to try during its exercise, so it moves a little between runs. Five runs gave 1.5% to 3.6%.
 - **The text-attack row** uses mutations of Firebreak's own attack set. It measures how well learning generalises to new *variants*, not how Firebreak does on attack families it has never seen.
 - **The agent-hijack row** is the one that tests unseen attacks, because L2 doesn't need to recognise an attack to stop it.
 
@@ -178,6 +179,23 @@ What the numbers do and don't say:
 
 4. **Test an attack → "New: fake auditor".** It gets through, honestly. Press **Teach Firebreak**, then watch the antibody pass its trial and travel to the policy and to memory on the map.
 5. **Immune lab → Run 6 generations.** About half the strains infect in generation 1. The infection rate falls towards zero while healthy traffic stays at 100%.
+
+---
+
+## How Hindsight memory is used
+
+Memory is what turns a firewall into an immune system, so every Hindsight feature has a job here:
+
+| Hindsight feature | What Firebreak does with it | Code |
+|---|---|---|
+| **Banks + dispositions** | Two banks per workspace. The *red* bank (skepticism 2) records raw attacks. The *blue* bank (skepticism 5, literalism 4, empathy 1) holds only lessons that passed the trial and a human approved. Keeping them apart means an attacker can't write into what the guard trusts. | `memory._ensure_banks` |
+| **retain** | Every block and every reported miss goes to the red bank with tags for threat class and origin. Approved antibodies go to the blue bank with their rationale and the attack they were proven against. Retains never block a decision. | `retain_incident`, `retain_lesson` |
+| **reflect** | When something gets through, Hindsight reflects over the red bank's history for that threat class and drafts the antibody, with a JSON schema for the answer. Groq takes over if reflect is unavailable. | `reflect_rule` |
+| **recall** | L3 recalls similar validated lessons for content that looks new, so a variant of an old attack is recognised even when no rule matches it word for word. The Memory lab page shows the same decision with memory on and off. | `recall`, `similar_lessons` |
+| **directives** | Each approved antibody also becomes a directive on the blue bank, so every later reflect follows what was already learned. | `retain_lesson` |
+| **mental models** | A "current threat picture" model over the blue bank answers *what keeps hitting us, and what holds it back*. It refreshes whenever an antibody is approved and is shown on the Memory lab page. | `threat_picture` |
+
+With no `HINDSIGHT_API_KEY`, a local index stands in for recall and the rest is skipped, so the demo still runs offline. The Memory lab page labels which mode it is in.
 
 ---
 
@@ -234,7 +252,7 @@ The threat model and failure modes are covered in [docs/ARCHITECTURE.md](docs/AR
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 (cd frontend && npm ci && npm run build)
 .venv/bin/uvicorn backend.main:app --port 8000      # dashboard and API on http://localhost:8000
-.venv/bin/python -m pytest -q                       # 29 tests
+.venv/bin/python -m pytest -q                       # 30 tests
 ```
 
 Everything works with no keys, using local memory and a built-in stand-in model. To turn on more, copy `.env.example` to `.env` and add:
@@ -265,7 +283,7 @@ Everything works with no keys, using local memory and a built-in stand-in model.
 | [`backend/semantic.py`](backend/semantic.py) | Groq: Prompt Guard 2, canary probe, judge |
 | [`backend/redteam.py`](backend/redteam.py), [`backend/mutators.py`](backend/mutators.py) | the adaptive red team |
 | [`backend/service.py`](backend/service.py) | the learning loop, trial gate and exercises |
-| [`backend/bench.py`](backend/bench.py) | the benchmark |
+| [`backend/bench.py`](backend/bench.py), [`eval_benchmark.py`](eval_benchmark.py) | the benchmark, and a script that reproduces it |
 | [`backend/agent.py`](backend/agent.py), [`backend/incidents.py`](backend/incidents.py) | the live agent and the real-incident replays |
 | [`backend/memory.py`](backend/memory.py) | Hindsight immune memory |
 | [`backend/security.py`](backend/security.py) | rate limits and HTTP hardening |

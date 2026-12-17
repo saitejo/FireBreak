@@ -100,7 +100,7 @@ def run(engine: Any, ws: str, core_policy: Any, learned_policy: Any, tool_polici
         common = {"disable": cfg["disable"], "tool_policies": tool_policies, "use_semantic": False, "use_memory": cfg["learned"]}
         lat: list[float] = []
 
-        def inspect(**kw: Any) -> dict[str, Any]:
+        def inspect(policy: Any = policy, common: dict[str, Any] = common, lat: list[float] = lat, **kw: Any) -> dict[str, Any]:
             r = engine.inspect(ws, policy, **common, **kw)
             lat.append(r["latency_ms"])
             return r

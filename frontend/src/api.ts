@@ -43,6 +43,7 @@ export const api = {
       ops: { ts: number; bank: string; op: string; summary: string; latency_ms: number; mode: string }[];
       recall: { id: string; text: string; type?: string; tags?: string[] }[] | null;
     }>(`/api/memory${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  threatPicture: () => call<{ model: string; content: string | null }>('/api/memory/threat-picture'),
   regression: () => call<Regression>('/api/regression'),
   arena: () => call<{ running: boolean; rounds: Round[] }>('/api/arena'),
   tryIt: (body: { checkpoint: Checkpoint; text: string; agent: string; session_id?: string; tool?: { name: string; args: Record<string, unknown> }; private?: boolean; trusted_source?: boolean }) => post<GuardResult>('/api/try', body),

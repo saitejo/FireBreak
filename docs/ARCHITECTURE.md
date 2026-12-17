@@ -140,6 +140,7 @@ Raw prompts are not stored unless `STORE_RAW_PROMPTS=true`.
 |---|---|
 | Hindsight unreachable | local lesson index serves recall; retains run in a background pool and failures are logged; proposer falls back |
 | Groq unreachable or slow | judge skipped (timeout), proposer falls back to phrase mining |
+| Groq 429 or malformed tool call (`tool_use_failed`) | agent waits for `retry-after` (capped at 6 s); a malformed call gets one correction turn with its own `failed_generation`; then the fallback model; then the simulated model, noted in the trace |
 | Band unreachable | alert dropped and logged; decisions unaffected |
 | Internal error on tool_call / memory_write | REVIEW (fail closed) |
 | Internal error on reads | retrieval: SANITIZE (spotlighted); input and output: ALLOW, logged |

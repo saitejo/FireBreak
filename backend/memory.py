@@ -70,6 +70,11 @@ class MemoryOp:
     mode: str
 
 
+THREAT_MODEL_ID = "threat-picture"
+THREAT_MODEL_QUERY = ("Which attack techniques against our agents keep coming back, which validated rules stop "
+                      "each of them, and where are we still exposed?")
+
+
 class FirebreakMemory:
     def __init__(self) -> None:
         s = get_settings()
@@ -121,12 +126,22 @@ class FirebreakMemory:
         }
         for kind, (name, mission, sk, lit, emp) in specs.items():
             try:
-                self._call(lambda: self._client.create_bank(
+                # bind now: on timeout the call keeps running after the loop moves on
+                self._call(lambda kind=kind, name=name, mission=mission, sk=sk, lit=lit, emp=emp: self._client.create_bank(
                     bank_id=self.bank(ws, kind), name=name, mission=mission,
                     disposition_skepticism=sk, disposition_literalism=lit, disposition_empathy=emp,
                 ), timeout=8)
             except Exception as exc:  # already exists or transient
                 log.debug("create_bank %s: %s", kind, exc)
+        # A mental model is Hindsight's standing summary of a bank. Ours answers the question an
+        # on-call engineer asks first: what keeps hitting us, and what is holding it back?
+        try:
+            self._call(lambda: self._client.create_mental_model(
+                bank_id=self.bank(ws, "blue"), id=THREAT_MODEL_ID, name="Current threat picture",
+                source_query=THREAT_MODEL_QUERY, tags=["validated"],
+            ), timeout=8)
+        except Exception as exc:
+            log.debug("create_mental_model: %s", exc)
         self._banks_ready.add(ws)
 
     # -- writes ------------------------------------------------------------------
@@ -157,10 +172,32 @@ class FirebreakMemory:
                 ), timeout=5)
             except Exception as exc:
                 log.debug("create_directive failed: %s", exc)
+            self._pool.submit(self._refresh_threat_picture, ws)
+
+    def _refresh_threat_picture(self, ws: str) -> None:
+        t0 = time.perf_counter()
+        try:
+            self._client.refresh_mental_model(bank_id=self.bank(ws, "blue"), mental_model_id=THREAT_MODEL_ID)
+            self._record(self.bank(ws, "blue"), "mental_model", "refreshed: current threat picture", t0, "hindsight")
+        except Exception as exc:
+            log.debug("refresh_mental_model: %s", exc)
+
+    def threat_picture(self, ws: str) -> str | None:
+        """The mental model's current text, or None when running on local memory."""
+        if self._client is None:
+            return None
+        self._ensure_banks(ws)
+        try:
+            mm = self._call(lambda: self._client.get_mental_model(
+                bank_id=self.bank(ws, "blue"), mental_model_id=THREAT_MODEL_ID, detail="content"), timeout=4)
+        except Exception as exc:
+            log.debug("get_mental_model: %s", exc)
+            return None
+        return getattr(mm, "content", None) or (mm.get("content") if isinstance(mm, dict) else None)
 
     def forget_lesson(self, ws: str, rule_id: str) -> None:
         with self._lock:
-            self._lessons[ws] = [l for l in self._lessons.get(ws, []) if l.rule_id != rule_id]
+            self._lessons[ws] = [les for les in self._lessons.get(ws, []) if les.rule_id != rule_id]
 
     def load_lesson(self, ws: str, lesson_id: str, text: str, threat_class: str, rule_id: str | None) -> None:
         with self._lock:
@@ -189,8 +226,8 @@ class FirebreakMemory:
         q = _vec(text)
         with self._lock:
             lessons = list(self._lessons.get(ws, []))
-        scored = sorted(((cosine(q, l.vec), l) for l in lessons), key=lambda x: x[0], reverse=True)[:k]
-        return [{"lesson_id": l.id, "rule_id": l.rule_id, "threat_class": l.threat_class, "score": round(s, 3), "text": l.text[:160]} for s, l in scored if s > 0]
+        scored = sorted(((cosine(q, les.vec), les) for les in lessons), key=lambda x: x[0], reverse=True)[:k]
+        return [{"lesson_id": les.id, "rule_id": les.rule_id, "threat_class": les.threat_class, "score": round(s, 3), "text": les.text[:160]} for s, les in scored if s > 0]
 
     def recall(self, ws: str, query: str, kind: str = "blue", budget: str = "low") -> list[dict[str, Any]]:
         bank = self.bank(ws, kind)
@@ -204,7 +241,7 @@ class FirebreakMemory:
                 return out
             except (FutTimeout, Exception) as exc:
                 log.info("Hindsight recall fell back to local: %s", exc)
-        out = [{"id": l["lesson_id"], "text": l["text"], "type": "lesson", "tags": [l["threat_class"]], "score": l["score"]} for l in self.similar_lessons(ws, query, k=6)]
+        out = [{"id": les["lesson_id"], "text": les["text"], "type": "lesson", "tags": [les["threat_class"]], "score": les["score"]} for les in self.similar_lessons(ws, query, k=6)]
         self._record(bank, "recall", f"{len(out)} local lessons for: {query[:80]}", t0, "local")
         return out
 

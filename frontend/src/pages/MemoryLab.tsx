@@ -28,6 +28,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   const [rule, setRule] = useState<Rule | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [mem, setMem] = useState<Mem | null>(null);
+  const [picture, setPicture] = useState<string | null>(null);
   const [q, setQ] = useState('');
 
   useEffect(() => {
@@ -36,6 +37,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
       setSel((s) => s ?? c[0]?.id ?? null);
     }).catch(() => undefined);
     api.memory().then(setMem).catch(() => undefined);
+    api.threatPicture().then((t) => setPicture(t.content)).catch(() => undefined);
   }, [tick]);
 
   const c = cases.find((x) => x.id === sel);
@@ -210,6 +212,13 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
               <dd>{mem?.status.red_observations ?? 0}</dd>
             </div>
           </dl>
+          <h2 className="mt-5">
+            Threat picture <small className="muted">Hindsight mental model</small>
+          </h2>
+          <p className="text-sm mt-1" style={{ whiteSpace: 'pre-wrap' }}>
+            {picture ??
+              'With Hindsight connected, a mental model over the validated bank keeps a standing summary of what keeps attacking your agents and which antibodies hold it back. It refreshes each time an antibody is approved.'}
+          </p>
           <h2 className="mt-5">Recent memory operations</h2>
           <div className="mt-2">
             {(mem?.ops ?? []).slice(0, 8).map((o, i) => (

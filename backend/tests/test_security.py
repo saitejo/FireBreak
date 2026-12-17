@@ -1,7 +1,5 @@
 """Hardening checks: workspace isolation, admin fail-closed, traversal, limits, headers, ReDoS."""
 
-import pytest
-from fastapi.testclient import TestClient
 
 from backend.tests.test_firebreak import client  # noqa: F401  (fixture re-export)
 
