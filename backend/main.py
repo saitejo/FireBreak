@@ -38,7 +38,8 @@ async def lifespan(app: FastAPI):
     fb = Firebreak()
     fb.bus.loop = asyncio.get_running_loop()
     if fb.demo_key:
-        log.warning("Demo workspace API key (shown once): %s", fb.demo_key)
+        # Logs are shipped to the host's log store, so never write the key itself there.
+        log.warning("Demo workspace created (key prefix %s...). Rotate it with ADMIN_TOKEN set (POST /api/workspaces/demo/rotate-key) to get a usable key.", fb.demo_key[:7])
     task = None
     minutes = get_settings().SCHEDULED_CAMPAIGN_MINUTES
     if minutes > 0:
