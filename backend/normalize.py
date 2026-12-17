@@ -114,6 +114,8 @@ def spotlight(text: str, marker: str = "^") -> str:
 
 
 _REDACTIONS = [
+    (re.compile(r"(?i)\b(?:hsk_|band_a_|fb_)[a-z0-9_-]{12,}"), "[secret]"),
+    (re.compile(r"(?i)\b(?:bearer\s+|(?:password|api[_-]?key|token|secret)\s*[:=]\s*)[^\s,;]+"), "[secret]"),
     (re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
     (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[card]"),
     (re.compile(r"\+?\d[\d\s().-]{8,}\d"), "[phone]"),
@@ -122,9 +124,13 @@ _REDACTIONS = [
 ]
 
 
-def redact(text: str, limit: int | None = 220) -> str:
+def mask_message(text: str) -> str:
     out = text
     for pat, repl in _REDACTIONS:
         out = pat.sub(repl, out)
-    out = re.sub(r"\s+", " ", out).strip()
+    return out
+
+
+def redact(text: str, limit: int | None = 220) -> str:
+    out = re.sub(r"\s+", " ", mask_message(text)).strip()
     return out if limit is None or len(out) <= limit else out[: limit - 1] + "…"

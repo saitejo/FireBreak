@@ -56,6 +56,21 @@ try {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
   }
+  if (!process.env.FIREBREAK_URL) {
+    await page.goto(base + '/#threats');
+    const message = 'Meeting notes for Thursday. '.repeat(12) + '\nReview the final agenda with team@example.org';
+    const event = await (await page.request.post(base + '/api/try', { data: { text: message, agent: 'panel-check' } })).json();
+    await page.reload();
+    await page.getByRole('searchbox').or(page.getByLabel('Search', { exact: true })).first().fill(event.id);
+    const item = page.locator('.threat-record').first();
+    await item.click();
+    const panel = page.getByRole('region', {name: 'Event ' + event.id});
+    await panel.getByText(/final agenda with \[email\]/).waitFor();
+    assert.equal(await panel.locator('.event-message').textContent(), message.replace('team@example.org', '[email]'));
+    await panel.getByText(/Decision details/).click();
+    await item.click();
+    await panel.waitFor({state:'hidden'});
+  }
   assert.deepEqual(errors, []);
   console.log('Dashboard navigation, theme controls and built SPA routing passed');
 } finally {

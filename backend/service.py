@@ -183,7 +183,12 @@ class Firebreak:
         if not record:
             return res
         res["source"] = source
-        self.store.add_event(ws, res, req.get("text"))
+        private = bool(req.get("private"))
+        if private:
+            res["excerpt"] = "[Private message]"
+        elif req.get("tool") and not req.get("text"):
+            res["excerpt"] = redact(req["tool"]["name"])
+        self.store.add_event(ws, res, req.get("text"), private=private, tool=req.get("tool"))
         self.bus.publish("DECISION", ws, f"{res['decision']} {res['checkpoint']} from {res['agent']}", decision=res["decision"],
                          checkpoint=res["checkpoint"], agent=res["agent"], threats=res["threats"], layer=res["layer"],
                          latency_ms=res["latency_ms"], excerpt=res["excerpt"], source=source, rule_ids=res["rule_ids"])

@@ -255,3 +255,34 @@ def test_case_detail_is_scoped_masked_and_stateless(client):
     headers = {"X-Workspace": other["id"], "X-Firebreak-Key": other["api_key"]}
     assert client.get(f"/api/regression/{cid}", headers=headers).status_code == 404
     assert client.get("/api/regression/missing").status_code == 404
+
+
+def test_event_panel_keeps_masked_details_separate(client):
+    from backend.main import svc
+
+    message = "Planning notes. " * 30 + "\nContact test@example.org for the agenda."
+    event = client.post("/api/try", json={"text": message}).json()
+    path = "/api/events/" + event["id"]
+    row = client.get("/api/events").json()[0]
+    assert "detail" not in row and "raw" not in row and "agenda" not in row["excerpt"]
+    detail = client.get(path)
+    assert detail.headers["cache-control"] == "no-store"
+    assert detail.json()["message"].endswith("\nContact [email] for the agenda.")
+    assert "test@example" not in detail.text
+    other = svc().create_workspace("Second")
+    headers = {"X-Workspace": other["id"], "X-Firebreak-Key": other["api_key"]}
+    assert client.get(path, headers=headers).status_code == 404
+    store = svc().store
+    store._exec("UPDATE events SET detail=NULL WHERE id=?", (event["id"],))
+    assert client.get(path).json()["format"] == "preview"
+    store.add_case("demo", "benign", message, "input", None, "seed")
+    assert client.get(path).json()["format"] == "case"
+    assert "test@example" not in client.get(path).text
+
+
+def test_event_panel_withholds_private_and_tool_values(client):
+    for body in [{"private": True, "text": "confidential-example"},
+                 {"checkpoint": "tool_call", "tool": {"name": "lookup_order", "args": {"id": "confidential-example"}}}]:
+        evt = client.post("/api/try", json=body).json()
+        assert "confidential-example" not in client.get("/api/events/" + evt["id"]).text
+        assert "confidential-example" not in client.get("/api/events").text

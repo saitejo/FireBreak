@@ -75,5 +75,9 @@ export const api = {
   plan: (session_id: string, task: string, tools: string[]) => post('/api/plan', { session_id, task, tools }),
   activity: (hours: number) => call<{ ts: number; checks: number; caught: number; exercise: number }[]>(`/api/activity?hours=${hours}`),
   audit: () => call<{ id: number; ts: number; actor: string; action: string; detail: Record<string, unknown> }[]>('/api/audit'),
+  eventDetail: (id: string) => call<{
+    message: string | null; format: 'private' | 'masked' | 'case' | 'preview'; tool: string | null;
+    checks: { layer: string; action: Decision; rule_id: string }[]; memory: MemoryTrace | null;
+  }>(`/api/events/${encodeURIComponent(id)}`),
   events: (limit = 300) => call<EventRow[]>(`/api/events?limit=${limit}`),
 };

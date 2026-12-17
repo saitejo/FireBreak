@@ -263,6 +263,14 @@ def events(ws: str = Depends(dashboard_ws), source: str | None = None, limit: in
     return svc().store.recent_events(ws, limit, source)
 
 
+@app.get("/api/events/{event_id}")
+def event_detail(event_id: str, ws: str = Depends(dashboard_ws)) -> JSONResponse:
+    detail = svc().store.event_detail(ws, event_id)
+    if detail is None:
+        raise HTTPException(404, "Event not found")
+    return JSONResponse(detail, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/feed")
 def feed(ws: str = Depends(dashboard_ws), limit: int = Query(150, ge=1, le=400)) -> list[dict[str, Any]]:
     return svc().bus.recent(ws, limit)

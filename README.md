@@ -244,7 +244,7 @@ A firewall that can be talked around, or that leaks one customer's incidents to 
 - **Abuse limits.** Everything that calls a model or burns CPU is rate limited per client. Requests are capped at 256 KB, every field has a length limit, and session state has a hard cap.
 - **Browser hardening.** The dashboard sends a strict Content-Security-Policy (no third-party scripts), blocks framing, and sets `nosniff`, no-referrer and HSTS behind TLS. Static files can't be served from outside the build folder.
 - **Learned rules can only restrict.** A linter rejects catch-all or permissive rules. Admin-supplied regexes are checked for catastrophic backtracking. The built-in rules can never be relaxed.
-- **Privacy.** Events store a redacted excerpt and a hash, not the raw prompt. Secrets, card numbers, emails and phone numbers are masked.
+- **Privacy.** The Threats view saves masked messages and decision metadata. Private messages and tool arguments are withheld from new event details. The demo is public and masking is best effort. Use fictional data.
 - **Supply chain.** `pip-audit` and `npm audit` report no known vulnerabilities, and the container runs as a non-root user.
 - **No secrets in the repo.** Keys live in environment variables, and `.env` is git-ignored.
 

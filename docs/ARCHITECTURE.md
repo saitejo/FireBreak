@@ -109,14 +109,14 @@ All three leaked data the same way: a link or a public write whose content came 
 | XSS, clickjacking, referrer leaks on the dashboard | strict CSP with no third-party scripts, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, HSTS behind TLS |
 | Path traversal through the static file route | resolved paths must stay inside `frontend/dist` |
 | Attacker poisons what the guard learns | raw attacks and validated lessons live in separate memory banks; only gate-passed, approved lessons reach the guard; learned rules can only restrict |
-| Secrets in logs or storage | events keep a redacted excerpt and a hash; keys only in environment variables |
+| Secrets in logs or storage | events retain masked text and a hash; keys only in environment variables |
 
 ## 7. Data model (SQLite, WAL)
 
 | Table | Holds |
 |---|---|
 | workspaces | tenant, hashed API key |
-| events | one row per decision: checkpoint, decision, layer, rule ids, latency, redacted excerpt, hash |
+| events | one row per decision: checkpoint, decision, layer, rule ids, latency, redacted excerpt, hash, masked detail |
 | incidents | misses and blocks that start learning |
 | rules | learned rules with gate report, status, approver |
 | policy_versions | append-only history for rollback |
@@ -124,7 +124,7 @@ All three leaked data the same way: a link or a public write whose content came 
 | tool_policies | per-workspace tool privileges and argument constraints |
 | audit | who changed what, when |
 
-Raw prompts are not stored unless `STORE_RAW_PROMPTS=true`.
+Event details retain masked text by default, except for private messages. Optional raw event storage uses `STORE_RAW_PROMPTS=true`. The dashboard omits raw fields and tool arguments.
 
 ## 8. Interfaces
 

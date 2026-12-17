@@ -2,8 +2,8 @@
 
 SQLite in WAL mode on a Railway volume is plenty for a single guard instance. The
 store is the only module that touches SQL, so swapping to Postgres later is local.
-Raw prompts are never written unless STORE_RAW_PROMPTS is on; events keep a redacted
-excerpt and a hash. Regression cases are the exception: an attack must be replayable,
+Raw prompts are never written unless STORE_RAW_PROMPTS is on; events keep masked messages,
+short previews and a hash. Regression cases are the exception: an attack must be replayable,
 so the attack text itself is the test fixture.
 """
 
@@ -19,6 +19,7 @@ import uuid
 from typing import Any, Iterable
 
 from backend.config import get_settings
+from backend.normalize import mask_message
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -76,6 +77,8 @@ class Store:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.executescript(SCHEMA)
+        if "detail" not in {column["name"] for column in self._conn.execute("PRAGMA table_info(events)")}:
+            self._conn.execute("ALTER TABLE events ADD COLUMN detail TEXT")
 
     # -- helpers -----------------------------------------------------------------
     def _exec(self, sql: str, args: Iterable[Any] = ()) -> sqlite3.Cursor:
@@ -118,25 +121,48 @@ class Store:
         return key
 
     # -- events ------------------------------------------------------------------
-    def add_event(self, ws: str, ev: dict[str, Any], raw: str | None) -> None:
+    def add_event(self, ws: str, ev: dict[str, Any], raw: str | None, *, private: bool = False, tool: dict | None = None) -> None:
+        detail = {
+            "message": None if private else mask_message(raw or ""),
+            "private": private,
+            "tool": None if private or not tool else mask_message(str(tool.get("name", ""))),
+            "checks": [{"layer": f["layer"], "action": f["action"], "rule_id": f["rule_id"]}
+                       for f in ev.get("findings", [])],
+            "memory": ev.get("memory_trace"),
+        }
         self._exec(
-            "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 ev["id"], ws, ev["ts"], ev["source"], ev["checkpoint"], ev.get("agent"), ev.get("session"),
                 ev["decision"], ev.get("layer"), json.dumps(ev["threats"]), json.dumps(ev["rule_ids"]),
                 ev["risk"], ev["latency_ms"], ev["excerpt"], ev["text_hash"], ev["policy_version"],
-                raw if get_settings().STORE_RAW_PROMPTS else None,
+                raw if get_settings().STORE_RAW_PROMPTS and not private else None,
+                json.dumps(detail) if raw is not None or private or tool else None,
             ),
         )
 
+    def event_detail(self, ws: str, event_id: str) -> dict[str, Any] | None:
+        row = self._one("SELECT detail, excerpt, text_hash FROM events WHERE ws=? AND id=?", (ws, event_id))
+        if not row:
+            return None
+        if row["detail"]:
+            saved = json.loads(row["detail"])
+            return {**saved, "format": "private" if saved["private"] else "masked"}
+        # Legacy events have previews only. Recover a matching saved fixture within this workspace.
+        case = self._one("SELECT text FROM regression_cases WHERE ws=? AND text_hash=? LIMIT 1",
+                         (ws, row["text_hash"]))
+        return {"message": mask_message(case["text"] if case else row["excerpt"]),
+                "format": "case" if case else "preview", "checks": [], "tool": None, "memory": None}
+
     def recent_events(self, ws: str, limit: int = 100, source: str | None = None) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM events WHERE ws=?" + (" AND source=?" if source else "") + " ORDER BY ts DESC LIMIT ?"
+        sql = ("SELECT id, ws, ts, source, checkpoint, agent, session, decision, layer, threats, rule_ids, "
+               "risk, latency_ms, excerpt, text_hash, policy_version FROM events WHERE ws=?") + (" AND source=?" if source else "") + " ORDER BY ts DESC LIMIT ?"
         args: list[Any] = [ws] + ([source] if source else []) + [limit]
         rows = self._all(sql, args)
         for r in rows:
             r["threats"] = json.loads(r["threats"])
             r["rule_ids"] = json.loads(r["rule_ids"])
-            r.pop("raw", None)
+            r["excerpt"] = mask_message(r["excerpt"])
         return rows
 
     def event_stats(self, ws: str, since: float, sources: tuple[str, ...] = ("live", "playground")) -> dict[str, Any]:

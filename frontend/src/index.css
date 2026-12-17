@@ -319,3 +319,11 @@ pre.code { background: var(--hover); border-radius: 8px; padding: 14px; font-siz
   .ops .tabbar .tab[aria-current="page"]::before { top: -8px; }
 }
 @media (max-width: 760px) { .ops .tabbar button:not(:disabled):hover { background: none; } }
+
+.ops button.threat-record { display: grid; padding: 14px 4px; }
+.event-panel { padding: 16px; background: var(--hover); border-left: 3px solid var(--accent); overflow-wrap: anywhere; }
+.event-message { max-height: min(32vh, 280px); overflow: auto; white-space: pre-wrap; line-height: 1.6; user-select: text; }
+@media (max-width: 600px) {
+  .ops button.threat-record { grid-template-columns: 82px minmax(0, 1fr); }
+  .threat-record > :nth-child(3) { display: none; }
+}
