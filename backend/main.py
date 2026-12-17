@@ -244,6 +244,27 @@ def arena_reset(ws: str = Depends(dashboard_ws), actor: str = Depends(admin)) ->
     return {"rolled_back": svc().reset_learning(ws, actor), "policy_version": svc().policy(ws).version}
 
 
+class CompareRequest(BaseModel):
+    text: str = Field(max_length=20_000)
+    checkpoint: Checkpoint = "input"
+    agent: str = "support"
+
+
+@app.post("/api/compare")
+def compare(req: CompareRequest, ws: str = Depends(dashboard_ws)) -> dict[str, Any]:
+    return svc().compare(ws, req.text, req.checkpoint, req.agent)
+
+
+@app.get("/api/lab")
+def lab(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
+    return svc().lab_cases(ws)
+
+
+@app.get("/api/activity")
+def activity(ws: str = Depends(dashboard_ws), hours: int = Query(24, ge=1, le=24 * 14)) -> list[dict[str, Any]]:
+    return svc().activity(ws, hours)
+
+
 @app.get("/api/audit")
 def audit(ws: str = Depends(dashboard_ws)) -> list[dict[str, Any]]:
     return svc().store.audit_log(ws)

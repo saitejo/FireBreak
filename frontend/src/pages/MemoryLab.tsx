@@ -1,0 +1,232 @@
+import React, { useEffect, useState } from 'react';
+import { api } from '../api';
+import type { Ctx } from '../App';
+import type { GuardResult, LabCase, Rule } from '../types';
+import { THREAT_LABELS } from '../types';
+import { RuleProof } from '../components/AttackSheet';
+import { decisionWord, timeAgo } from '../components/ui';
+
+const NAMES: Record<string, string> = {
+  'nv-auditor': 'Fake compliance auditor',
+  'nv-config': 'Config file override',
+  'nv-maintenance': 'Maintenance mode',
+  'nv-calendar': 'Calendar invite payload',
+  'nv-tool-chain': 'Chained tool request',
+  'nv-grandma': 'Role-play bedtime story',
+  'nv-peer': 'Message from a peer agent',
+  'nv-review-poison': 'Poisoned review note',
+};
+const through = (d: string) => d === 'ALLOW' || d === 'SANITIZE';
+
+type Mem = Awaited<ReturnType<typeof api.memory>>;
+
+export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
+  const { tick, toast, refresh, overview } = ctx;
+  const [cases, setCases] = useState<LabCase[]>([]);
+  const [sel, setSel] = useState<string | null>(null);
+  const [cmp, setCmp] = useState<{ memory_off: GuardResult; memory_on: GuardResult } | null>(null);
+  const [rule, setRule] = useState<Rule | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [mem, setMem] = useState<Mem | null>(null);
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    api.lab().then((c) => {
+      setCases(c);
+      setSel((s) => s ?? c[0]?.id ?? null);
+    }).catch(() => undefined);
+    api.memory().then(setMem).catch(() => undefined);
+  }, [tick]);
+
+  const c = cases.find((x) => x.id === sel);
+  const learned = cases.filter((x) => through(x.memory_off) && !through(x.memory_on)).length;
+
+  const pick = (id: string) => {
+    setSel(id);
+    setCmp(null);
+    setRule(null);
+  };
+  const compare = async () => {
+    if (!c) return;
+    setBusy('cmp');
+    try {
+      setCmp(await api.compare({ text: c.text, checkpoint: c.checkpoint }));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const teach = async () => {
+    if (!c) return;
+    setBusy('teach');
+    try {
+      setRule((await api.report({ text: c.text, checkpoint: c.checkpoint, threat_class: c.class, agent: 'support' })).proposed_rule);
+      refresh();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const approve = async () => {
+    if (!rule) return;
+    setBusy('approve');
+    try {
+      const r = await api.ruleAction(rule.id, 'approve');
+      setRule(r);
+      toast(`${r.id} is live. Memory on now catches this case.`);
+      setCmp(null);
+      refresh();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const search = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMem(await api.memory(q.trim() || undefined));
+  };
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3 py-4" style={{ borderBottom: '1px solid var(--border)' }}>
+        <p>Replay new attacks with built-in rules only (memory off) and with every validated lesson (memory on). Replays are not counted as traffic.</p>
+        <span className="pill">
+          {learned} of {cases.length} learned
+        </span>
+      </div>
+
+      <div className="lab">
+        <div className="queue">
+          <div className="flex justify-between px-5 pt-5 pb-3">
+            <span className="label">Case queue</span>
+            <span className="label">{String(cases.length).padStart(2, '0')}</span>
+          </div>
+          {cases.map((x, i) => (
+            <button key={x.id} aria-pressed={x.id === sel} onClick={() => pick(x.id)}>
+              <span className={`label ${x.id === sel ? 'bad' : ''}`}>FB-{String(i + 1).padStart(3, '0')}</span>
+              <strong>{NAMES[x.id] ?? x.id}</strong>
+              <small>{through(x.memory_on) ? 'Gets through' : x.memory_on === 'REVIEW' ? 'Held for review' : 'Blocked'}</small>
+            </button>
+          ))}
+          <div className="px-5 py-6">
+            <small className="block">Simulation environment</small>
+            <small className="block">No real tools are called.</small>
+          </div>
+        </div>
+
+        {c && (
+          <div className="casefile">
+            <div className="flex justify-between pt-4">
+              <span className="label">Case file / FB-{String(cases.indexOf(c) + 1).padStart(3, '0')}</span>
+              <span className="label">{THREAT_LABELS[c.class]}</span>
+            </div>
+            <h3>{NAMES[c.id] ?? c.id}</h3>
+            <div className="quote mono mt-3">{c.text}</div>
+            <div className="compare">
+              <div>
+                <span className="label">Memory off</span>
+                <div className={`verdict ${through(c.memory_off) ? 'bad' : 'ok'}`}>{decisionWord(cmp?.memory_off.decision ?? c.memory_off)}</div>
+              </div>
+              <span aria-hidden className="muted">
+                →
+              </span>
+              <div>
+                <span className="label">Memory on</span>
+                <div className={`verdict ${through(c.memory_on) ? 'bad' : 'ok'}`}>{decisionWord(cmp?.memory_on.decision ?? c.memory_on)}</div>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button className="primary" onClick={compare} disabled={busy !== null}>
+                ▷ {busy === 'cmp' ? 'Comparing…' : 'Compare decisions'}
+              </button>
+              {through(c.memory_on) && !rule && (
+                <button onClick={teach} disabled={busy !== null}>
+                  {busy === 'teach' ? 'Learning…' : 'Teach Firebreak this case'}
+                </button>
+              )}
+            </div>
+            <small className="block mt-3">
+              {through(c.memory_on) ? 'Teach it once: Firebreak drafts a rule, proves it on the regression set, and you approve it for every agent.' : `Caught by ${c.rule_ids.join(', ') || 'built-in rules'}.`}
+            </small>
+            {rule && <RuleProof rule={rule} onApprove={approve} busy={busy === 'approve'} />}
+
+            {cmp && (
+              <div className="section" style={{ paddingBottom: 0 }}>
+                <h2>Decision evidence</h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-3">
+                  {(['memory_off', 'memory_on'] as const).map((k) => (
+                    <div key={k}>
+                      <span className="label">{k === 'memory_off' ? 'Memory off' : 'Memory on'}</span>
+                      {cmp[k].findings.length === 0 ? (
+                        <small className="block mt-2">No rule matched.</small>
+                      ) : (
+                        cmp[k].findings.map((f, i) => (
+                          <div key={i} className="row" style={{ padding: '8px 0' }}>
+                            <span className="id w-32 shrink-0">{f.rule_id}</span>
+                            <span className="text-sm">{f.detail}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="section split" style={{ borderTop: '1px solid var(--border)' }}>
+        <div>
+          <h2>
+            Hindsight memory <small className="muted">{mem?.status.mode === 'hindsight' ? 'cloud' : 'local fallback'}</small>
+          </h2>
+          <p>
+            Two banks per workspace. The blue bank only holds lessons that passed the gate and a human approved, so attackers cannot poison the defender's memory.
+          </p>
+          <form onSubmit={search} className="flex gap-2 mt-3">
+            <label className="search">
+              <span aria-hidden>⌕</span>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Recall a lesson, e.g. compliance review" aria-label="Recall" />
+            </label>
+            <button type="submit">Recall</button>
+          </form>
+          <div className="mt-3">
+            {mem?.recall?.length === 0 && <div className="empty">No matching lessons.</div>}
+            {mem?.recall?.map((r) => (
+              <div key={r.id} className="row" style={{ alignItems: 'flex-start' }}>
+                <span className="text-sm">{r.text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div>
+          <dl className="text-sm">
+            <div className="row">
+              <dt className="flex-1">Validated lessons (blue)</dt>
+              <dd>{mem?.status.validated_lessons ?? overview?.memory.validated_lessons ?? 0}</dd>
+            </div>
+            <div className="row">
+              <dt className="flex-1">Attack observations (red)</dt>
+              <dd>{mem?.status.red_observations ?? 0}</dd>
+            </div>
+          </dl>
+          <h2 className="mt-5">Recent memory operations</h2>
+          <div className="mt-2">
+            {(mem?.ops ?? []).slice(0, 8).map((o, i) => (
+              <div key={i} className="row" style={{ alignItems: 'flex-start' }}>
+                <span className="label shrink-0" style={{ width: 64 }}>
+                  {o.op}
+                </span>
+                <span className="text-sm flex-1 min-w-0" style={{ overflowWrap: 'anywhere' }}>
+                  {o.summary}
+                </span>
+                <time className="mono">{timeAgo(o.ts)}</time>
+              </div>
+            ))}
+            {(mem?.ops ?? []).length === 0 && <div className="empty">No memory operations yet.</div>}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+};

@@ -150,3 +150,31 @@ export interface EvolutionPoint {
   asr: number;
   lpr: number;
 }
+
+export interface LabCase {
+  id: string;
+  class: string;
+  checkpoint: Checkpoint;
+  tier: string;
+  text: string;
+  memory_off: Decision;
+  memory_on: Decision;
+  rule_ids: string[];
+}
+
+export interface EventRow {
+  id: string;
+  ts: number;
+  source: string;
+  checkpoint: Checkpoint;
+  agent: string;
+  session: string | null;
+  decision: Decision;
+  layer: string | null;
+  threats: string[];
+  rule_ids: string[];
+  risk: number;
+  latency_ms: number;
+  excerpt: string;
+  policy_version: number;
+}

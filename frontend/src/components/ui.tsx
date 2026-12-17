@@ -1,86 +1,46 @@
 import React from 'react';
 import type { Decision } from '../types';
 
-export const Card: React.FC<{ title?: React.ReactNode; subtitle?: React.ReactNode; icon?: React.ReactNode; right?: React.ReactNode; className?: string; children: React.ReactNode }> = ({
+export const Logo: React.FC<{ size?: number }> = ({ size = 22 }) => (
+  <svg width={size} height={size} viewBox="0 0 36 36" aria-hidden="true">
+    <path fill="var(--secondary)" d="M3 27 8 14h6L9 27zm9 0 8-20h6l-8 20zm11-7 5-13h6l-5 13z" />
+  </svg>
+);
+
+const DECISION_LABEL: Record<Decision, string> = { ALLOW: 'Allowed', SANITIZE: 'Allowed · sanitized', REVIEW: 'Held for review', BLOCK: 'Blocked' };
+const DECISION_TONE: Record<Decision, string> = { ALLOW: '', SANITIZE: '', REVIEW: 'amber', BLOCK: 'red' };
+
+export const DecisionPill: React.FC<{ decision: Decision }> = ({ decision }) => <span className={`pill ${DECISION_TONE[decision]}`}>{DECISION_LABEL[decision]}</span>;
+
+export const decisionWord = (d: Decision) => DECISION_LABEL[d];
+
+export const PageHeader: React.FC<{ title: string; sub: React.ReactNode; live: boolean; onRefresh: () => void; onPrimary: () => void }> = ({
   title,
-  subtitle,
-  icon,
-  right,
-  className = '',
-  children,
+  sub,
+  live,
+  onRefresh,
+  onPrimary,
 }) => (
-  <section className={`rounded-xl border border-slate-800/90 bg-[#0c0f16] p-4 ${className}`}>
-    {(title || right) && (
-      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
-        <div>
-          {title && (
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              {icon}
-              {title}
-            </h3>
-          )}
-          {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
-        </div>
-        {right}
-      </div>
-    )}
-    {children}
-  </section>
-);
-
-export const Stat: React.FC<{ label: string; value: React.ReactNode; tone?: 'rose' | 'emerald' | 'amber' | 'indigo' | 'slate'; hint?: string }> = ({
-  label,
-  value,
-  tone = 'slate',
-  hint,
-}) => {
-  const color = {
-    rose: 'text-rose-400',
-    emerald: 'text-emerald-400',
-    amber: 'text-amber-300',
-    indigo: 'text-indigo-300',
-    slate: 'text-slate-100',
-  }[tone];
-  return (
-    <div className="rounded-xl border border-slate-800/90 bg-[#0c0f16] px-4 py-3" title={hint}>
-      <div className="text-[11px] uppercase tracking-wider text-slate-500">{label}</div>
-      <div className={`mt-1 font-mono text-xl font-bold ${color}`}>{value}</div>
+  <div className="top">
+    <div>
+      <h1>{title}</h1>
+      <div className="sub">{sub}</div>
     </div>
-  );
-};
-
-const decisionStyle: Record<Decision, string> = {
-  ALLOW: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
-  SANITIZE: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
-  REVIEW: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  BLOCK: 'border-rose-500/50 bg-rose-500/15 text-rose-300',
-};
-
-export const DecisionBadge: React.FC<{ decision: Decision; large?: boolean }> = ({ decision, large }) => (
-  <span className={`inline-flex items-center rounded-md border font-mono font-bold ${large ? 'px-3 py-1 text-sm' : 'px-1.5 py-0.5 text-[10px]'} ${decisionStyle[decision]}`}>
-    {decision === 'SANITIZE' ? 'ALLOW + SANITIZE' : decision === 'REVIEW' ? 'HOLD FOR REVIEW' : decision}
-  </span>
+    <div className="flex items-center gap-3">
+      <span className={live ? 'live' : 'offline'}>{live ? 'Connected' : 'Reconnecting'}</span>
+      <button className="icon" onClick={onRefresh} aria-label="Refresh">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+          <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+          <path d="M21 3v5h-5M3 21v-5h5" />
+        </svg>
+      </button>
+      <button className="primary" onClick={onPrimary}>
+        <span aria-hidden>＋</span> Test an attack
+      </button>
+    </div>
+  </div>
 );
-
-export const Button: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'danger' | 'ghost' | 'success' }> = ({
-  tone = 'ghost',
-  className = '',
-  ...props
-}) => {
-  const styles = {
-    primary: 'bg-indigo-600 text-white hover:bg-indigo-500',
-    danger: 'bg-rose-600 text-white hover:bg-rose-500',
-    success: 'bg-emerald-600 text-white hover:bg-emerald-500',
-    ghost: 'border border-slate-700 bg-[#11151e] text-slate-200 hover:border-slate-500',
-  }[tone];
-  return (
-    <button
-      type="button"
-      {...props}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed ${styles} ${className}`}
-    />
-  );
-};
 
 export const timeAgo = (ts: number) => {
   const s = Math.max(0, Date.now() / 1000 - ts);
@@ -90,4 +50,16 @@ export const timeAgo = (ts: number) => {
   return `${Math.floor(s / 86400)}d ago`;
 };
 
-export const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour12: false });
+export const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+
+export const Check: React.FC<{ ok: boolean; title: string; detail?: string }> = ({ ok, title, detail }) => (
+  <div className="check">
+    <span className={ok ? 'ok' : 'bad'} aria-hidden>
+      {ok ? '✓' : '✕'}
+    </span>
+    <span>
+      {title}
+      {detail && <small className="block">{detail}</small>}
+    </span>
+  </div>
+);

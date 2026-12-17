@@ -432,6 +432,38 @@ class Firebreak:
         self.arena_state.pop(ws, None)
         return n
 
+    def compare(self, ws: str, text: str, checkpoint: str, agent: str = "support") -> dict[str, Any]:
+        """Memory lab: the same input judged with built-in rules only vs. with everything learned."""
+        baseline = self.engine.inspect(ws, Policy(0, []), checkpoint=checkpoint, text=text, agent=agent, stateless=True, use_semantic=False, use_memory=False)
+        current = self.engine.inspect(ws, self.policy(ws), checkpoint=checkpoint, text=text, agent=agent, stateless=True, use_semantic=False)
+        return {"memory_off": baseline, "memory_on": current}
+
+    def lab_cases(self, ws: str) -> list[dict[str, Any]]:
+        out = []
+        for a in [a for a in ATTACKS if a["tier"] == "novel"]:
+            cmp = self.compare(ws, a["text"], a["checkpoint"])
+            out.append({**a, "memory_off": cmp["memory_off"]["decision"], "memory_on": cmp["memory_on"]["decision"],
+                        "rule_ids": cmp["memory_on"]["rule_ids"]})
+        return out
+
+    def activity(self, ws: str, hours: int = 24) -> list[dict[str, Any]]:
+        bucket = 3600 if hours <= 24 else 86400
+        now = time.time()
+        start = (now // bucket) * bucket - (hours * 3600 // bucket - 1) * bucket
+        rows = self.store._all(
+            "SELECT CAST((ts - ?) / ? AS INTEGER) b, source, SUM(decision IN ('BLOCK','REVIEW')) caught, COUNT(*) n "
+            "FROM events WHERE ws=? AND ts>=? GROUP BY b, source", (start, bucket, ws, start))
+        n_buckets = int(hours * 3600 // bucket)
+        out = [{"ts": start + i * bucket, "checks": 0, "caught": 0, "exercise": 0} for i in range(n_buckets)]
+        for r in rows:
+            if 0 <= r["b"] < n_buckets:
+                if r["source"] == "arena":
+                    out[r["b"]]["exercise"] += r["n"]
+                else:
+                    out[r["b"]]["checks"] += r["n"]
+                    out[r["b"]]["caught"] += r["caught"]
+        return out
+
     # -- read models -----------------------------------------------------------------
     def overview(self, ws: str) -> dict[str, Any]:
         since = time.time() - 24 * 3600

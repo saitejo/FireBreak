@@ -1,43 +1,87 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Shield, Wifi, WifiOff, Radar, Swords, BookCheck, Plug, AlertTriangle } from 'lucide-react';
 import { api, wsUrl } from './api';
-import type { Incident, LiveEvent, NodeStatus, Overview } from './types';
-import { THREAT_LABELS } from './types';
-import { TryIt } from './components/TryIt';
-import { Feed } from './components/Feed';
-import { Arena } from './components/Arena';
-import { RulesMemory } from './components/RulesMemory';
-import { Connect } from './components/Connect';
-import { Button, Card, DecisionBadge, Stat, timeAgo } from './components/ui';
+import type { LiveEvent, Overview as OverviewData } from './types';
+import { useTokens, type Tokens } from './components/charts';
+import { AttackSheet } from './components/AttackSheet';
+import { Logo, PageHeader } from './components/ui';
+import { Overview } from './pages/Overview';
+import { Threats } from './pages/Threats';
+import { RedBlue } from './pages/RedBlue';
+import { Policies } from './pages/Policies';
+import { MemoryLab } from './pages/MemoryLab';
+import { Audit } from './pages/Audit';
+import { Connect } from './pages/Connect';
 
-type Tab = 'live' | 'arena' | 'rules' | 'connect';
-const TABS: { id: Tab; label: string; icon: typeof Radar }[] = [
-  { id: 'live', label: 'Live protection', icon: Radar },
-  { id: 'arena', label: 'Red vs Blue', icon: Swords },
-  { id: 'rules', label: 'Rules & memory', icon: BookCheck },
-  { id: 'connect', label: 'Connect an agent', icon: Plug },
+export type Page = 'overview' | 'threats' | 'redblue' | 'policies' | 'memory' | 'audit' | 'connect';
+
+export interface Ctx {
+  overview: OverviewData | null;
+  events: LiveEvent[];
+  tick: number;
+  tokens: Tokens;
+  refresh: () => void;
+  toast: (m: string) => void;
+  go: (p: Page) => void;
+}
+
+const PAGES: { id: Page; label: string; icon: string }[] = [
+  { id: 'overview', label: 'Overview', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' },
+  { id: 'threats', label: 'Threats', icon: 'M12 3 2 21h20L12 3zM12 10v5M12 18h.01' },
+  { id: 'redblue', label: 'Red vs Blue', icon: 'M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2' },
+  { id: 'policies', label: 'Policies', icon: 'M4 6h10M4 12h16M4 18h7M17 4v4M14 10v4M20 16v4' },
+  { id: 'memory', label: 'Memory lab', icon: 'M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3zM3 6v6c0 1.66 4.03 3 9 3s9-1.34 9-3V6M3 12v6c0 1.66 4.03 3 9 3s9-1.34 9-3v-6' },
+  { id: 'audit', label: 'Audit log', icon: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 3' },
+  { id: 'connect', label: 'Connect', icon: 'M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5' },
 ];
-const AGENT_NODE: Record<string, string> = { support: 'support', billing: 'billing', ops: 'ops' };
 
-export function App() {
-  const [tab, setTab] = useState<Tab>('live');
-  const [wsConnected, setWsConnected] = useState(false);
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [incidents, setIncidents] = useState<Incident[]>([]);
+const SUB: Record<Page, (o: OverviewData | null) => string> = {
+  overview: () => new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }),
+  threats: (o) => `${o?.live_24h.total ?? 0} checks today · p95 ${o?.live_24h.p95_ms ?? 0} ms`,
+  redblue: (o) => `${o?.arena.rounds.length ?? 0} rounds · policy v${o?.policy_version ?? 0}`,
+  policies: (o) => `Policy v${o?.policy_version ?? 0} · ${o?.pending_approval ?? 0} awaiting approval`,
+  memory: (o) => `${o?.memory.validated_lessons ?? 0} validated lessons · ${o?.memory.mode === 'hindsight' ? 'Hindsight cloud' : 'Local memory'}`,
+  audit: () => 'Every policy change, with who and when',
+  connect: () => 'SDK, HTTP and CI',
+};
+
+type Theme = 'system' | 'light' | 'dark';
+
+function App() {
+  const initial = (location.hash.slice(1) as Page) || 'overview';
+  const [page, setPage] = useState<Page>(PAGES.some((p) => p.id === initial) ? initial : 'overview');
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('fb-theme') as Theme) || 'system');
+  const [connected, setConnected] = useState(false);
+  const [overview, setOverview] = useState<OverviewData | null>(null);
   const [events, setEvents] = useState<LiveEvent[]>([]);
-  const [nodeStatuses, setNodeStatuses] = useState<Record<string, NodeStatus>>({});
-  const [activeTarget, setActiveTarget] = useState<string | null>(null);
-  const [lastEventLabel, setLastEventLabel] = useState('Waiting for traffic…');
   const [tick, setTick] = useState(0);
-  const refreshTimer = useRef<number | undefined>(undefined);
+  const [sheet, setSheet] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const tokens = useTokens(theme);
+  const timer = useRef<number | undefined>(undefined);
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('fb-theme', theme);
+  }, [theme]);
+
+  const go = useCallback((p: Page) => {
+    setPage(p);
+    history.replaceState(null, '', `#${p}`);
+    window.scrollTo(0, 0);
+  }, []);
+
+  const toast = useCallback((m: string) => {
+    setToastMsg(m);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToastMsg(null), 3500);
+  }, []);
 
   const refresh = useCallback(() => {
-    window.clearTimeout(refreshTimer.current);
-    refreshTimer.current = window.setTimeout(async () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => {
       try {
-        const [o, inc] = await Promise.all([api.overview(), api.incidents()]);
-        setOverview(o);
-        setIncidents(inc);
+        setOverview(await api.overview());
         setTick((t) => t + 1);
       } catch {
         /* backend restarting */
@@ -45,58 +89,26 @@ export function App() {
     }, 250);
   }, []);
 
-  const onEvent = useCallback(
-    (ev: LiveEvent) => {
-      setEvents((prev) => [ev, ...prev].slice(0, 300));
-      if (ev.type === 'MEMORY_OP') return;
-      setLastEventLabel(ev.message);
-      const target = typeof ev.target === 'string' ? AGENT_NODE[ev.target] : typeof ev.agent === 'string' ? AGENT_NODE[ev.agent] : undefined;
-      if (target) setActiveTarget(target);
-      switch (ev.type) {
-        case 'ATTACK_START':
-          setNodeStatuses({ ingress: 'active', gate: 'active', ...(target ? { [target]: 'active' } : {}) });
-          break;
-        case 'BLOCKED':
-          setNodeStatuses({ ingress: 'active', gate: 'blocked' });
-          break;
-        case 'BREACH':
-          setNodeStatuses({ ingress: 'breach', gate: 'breach', db: 'breach', ...(target ? { [target]: 'breach' } : {}) });
-          break;
-        case 'POLICY_CHANGE':
-        case 'HERD_IMMUNITY':
-          setNodeStatuses({ gate: 'immune', band: 'immune', support: 'immune', billing: 'immune', ops: 'immune' });
-          break;
-        case 'DECISION':
-          setNodeStatuses(
-            ev.decision === 'BLOCK' || ev.decision === 'REVIEW'
-              ? { ingress: 'active', gate: 'blocked' }
-              : { ingress: 'active', gate: 'active', ...(target ? { [target]: 'active' } : {}) }
-          );
-          break;
-      }
-      if (['ROUND_COMPLETE', 'POLICY_CHANGE', 'GATE_PASS', 'GATE_REJECT', 'BREACH', 'DECISION'].includes(ev.type)) refresh();
-    },
-    [refresh]
-  );
-
   useEffect(() => {
     refresh();
     api.feed().then((f) => setEvents(f.reverse())).catch(() => undefined);
     let active = true;
-    let timer: number | undefined;
+    let retry: number | undefined;
     let ws: WebSocket | null = null;
     const connect = () => {
       if (!active) return;
       ws = new WebSocket(wsUrl());
-      ws.onopen = () => active && setWsConnected(true);
+      ws.onopen = () => active && setConnected(true);
       ws.onclose = () => {
         if (!active) return;
-        setWsConnected(false);
-        timer = window.setTimeout(connect, 2500);
+        setConnected(false);
+        retry = window.setTimeout(connect, 2500);
       };
       ws.onmessage = (m) => {
         try {
-          onEvent(JSON.parse(m.data) as LiveEvent);
+          const ev = JSON.parse(m.data) as LiveEvent;
+          setEvents((prev) => [ev, ...prev].slice(0, 300));
+          if (['ROUND_COMPLETE', 'POLICY_CHANGE', 'GATE_PASS', 'GATE_REJECT', 'BREACH', 'DECISION'].includes(ev.type)) refresh();
         } catch {
           /* ignore */
         }
@@ -105,149 +117,64 @@ export function App() {
     connect();
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      window.clearTimeout(retry);
       ws?.close();
     };
-  }, [onEvent, refresh]);
+  }, [refresh]);
 
-  const live = overview?.live_24h;
-  const blocked = live?.by_decision.BLOCK ?? 0;
-  const held = live?.by_decision.REVIEW ?? 0;
-  const rounds = overview?.arena.rounds ?? [];
-  const lastRound = rounds[rounds.length - 1];
+  const ctx: Ctx = { overview, events, tick, tokens, refresh, toast, go };
+  const current = PAGES.find((p) => p.id === page)!;
+  const pending = overview?.pending_approval ?? 0;
 
   return (
-    <div className="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
-      <header className="border-b border-slate-800/90 bg-[#0c0f16]/95 px-5 py-3 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-400">
-            <Shield className="h-4 w-4" />
+    <div className="ops" style={{ maxWidth: 'none', padding: 0 }}>
+      <a href="#main" className="sr-only focus:not-sr-only">
+        Skip to content
+      </a>
+      <nav className="topnav" aria-label="Workspace">
+        <div className="inner">
+          <div className="brand">
+            <Logo /> Firebreak
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold tracking-tight text-white">FIREBREAK</h1>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">Adaptive firewall for AI agents</span>
-            </div>
-            <p className="text-[11px] text-slate-400">Red Team vs Blue Team &bull; Hindsight memory &bull; Band AI alerts</p>
+          <div className="navitems">
+            {PAGES.map((p) => (
+              <button key={p.id} aria-current={p.id === page ? 'page' : undefined} onClick={() => go(p.id)}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d={p.icon} />
+                </svg>
+                {p.label}
+                {p.id === 'policies' && pending > 0 && <b>{pending}</b>}
+              </button>
+            ))}
           </div>
-        </div>
-
-        <div className="flex items-center gap-4 text-xs">
-          <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-[#11151e] px-3 py-1.5">
-            <div>
-              <span className="text-slate-500 mr-1.5">Attacks through:</span>
-              <span className="font-mono font-bold text-rose-400">{lastRound ? `${lastRound.asr}%` : '—'}</span>
-            </div>
-            <span className="text-slate-700">|</span>
-            <div>
-              <span className="text-slate-500 mr-1.5">Legit allowed:</span>
-              <span className="font-mono font-bold text-emerald-400">{lastRound ? `${lastRound.lpr}%` : '100%'}</span>
-            </div>
-            <span className="text-slate-700">|</span>
-            <div>
-              <span className="text-slate-500 mr-1.5">Policy:</span>
-              <span className="font-mono font-bold text-indigo-300">v{overview?.policy_version ?? '…'}</span>
-            </div>
+          <div className="themes" role="group" aria-label="Theme">
+            {(['system', 'light', 'dark'] as Theme[]).map((t) => (
+              <button key={t} aria-pressed={theme === t} onClick={() => setTheme(t)} title={`${t} theme`}>
+                {t === 'system' ? '◐' : t === 'light' ? '☀' : '☾'}
+              </button>
+            ))}
           </div>
-          <div
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border ${
-              wsConnected ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-            }`}
-          >
-            {wsConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-            {wsConnected ? 'Live' : 'Reconnecting…'}
-          </div>
-        </div>
-      </header>
-
-      <nav className="border-b border-slate-800/90 bg-[#0c0f16] px-5">
-        <div className="max-w-[1680px] mx-auto flex gap-1 overflow-x-auto">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer whitespace-nowrap ${
-                tab === t.id ? 'border-indigo-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <t.icon className="h-3.5 w-3.5" />
-              {t.label}
-              {t.id === 'rules' && (overview?.pending_approval ?? 0) > 0 && (
-                <span className="ml-1 rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 text-[10px] text-amber-300">{overview?.pending_approval}</span>
-              )}
-            </button>
-          ))}
         </div>
       </nav>
+      <div className="notice">Demo workspace · use fictional data. Connect your own agents with an API key from the Connect page.</div>
 
-      <main className="flex-1 p-4 max-w-[1680px] w-full mx-auto">
-        {tab === 'live' && (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-              <Stat label="Checks (24h)" value={live?.total ?? 0} />
-              <Stat label="Blocked" value={blocked} tone="rose" />
-              <Stat label="Held for review" value={held} tone="amber" />
-              <Stat label="Latency p95" value={`${live?.p95_ms ?? 0} ms`} tone="indigo" />
-              <Stat label="Rules learned" value={overview?.learned_active ?? 0} tone="emerald" hint={`${overview?.core_rules ?? 0} built-in rules plus learned rules`} />
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-7 flex flex-col gap-4">
-                <TryIt onChange={refresh} />
-              </div>
-              <div className="lg:col-span-5 flex flex-col gap-4">
-                <Card
-                  title="Recent incidents"
-                  icon={<AlertTriangle className="h-3.5 w-3.5 text-amber-300" />}
-                  subtitle="Every block or miss is kept, redacted, as evidence."
-                  right={
-                    (overview?.pending_approval ?? 0) > 0 ? (
-                      <Button tone="primary" onClick={() => setTab('rules')}>
-                        {overview?.pending_approval} rule(s) to approve
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  <ul className="space-y-1.5 max-h-[420px] overflow-y-auto">
-                    {incidents.length === 0 && <li className="text-xs text-slate-500">No incidents yet.</li>}
-                    {incidents.slice(0, 40).map((i) => (
-                      <li key={i.id} className="rounded-lg border border-slate-800 bg-[#11151e] px-2.5 py-1.5">
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <DecisionBadge decision={i.detected ? 'BLOCK' : 'ALLOW'} />
-                          <span className="text-slate-200">{THREAT_LABELS[i.threat_class] ?? i.threat_class}</span>
-                          <span className="text-slate-500">
-                            · {i.agent} · {i.origin}
-                          </span>
-                          <span className="ml-auto text-slate-500">{timeAgo(i.ts)}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate font-mono" title={i.excerpt}>
-                          {i.excerpt}
-                        </div>
-                        {i.rule_id && <div className="text-[10px] text-indigo-300">→ {i.rule_id} ({i.status})</div>}
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
-              </div>
-            </div>
-            <Feed events={events} />
-          </div>
-        )}
-        {tab === 'arena' && (
-          <Arena
-            rounds={rounds}
-            running={!!overview?.arena.running}
-            events={events}
-            nodeStatuses={nodeStatuses}
-            activeTarget={activeTarget}
-            lastEventLabel={lastEventLabel}
-            llmAvailable={!!overview?.integrations.groq}
-            onChange={refresh}
-          />
-        )}
-        {tab === 'rules' && <RulesMemory overview={overview} tick={tick} onChange={refresh} />}
-        {tab === 'connect' && <Connect overview={overview} />}
+      <main id="main" className="ops">
+        <PageHeader title={current.label} sub={SUB[page](overview)} live={connected} onRefresh={refresh} onPrimary={() => setSheet(true)} />
+        {page === 'overview' && <Overview ctx={ctx} />}
+        {page === 'threats' && <Threats ctx={ctx} />}
+        {page === 'redblue' && <RedBlue ctx={ctx} />}
+        {page === 'policies' && <Policies ctx={ctx} />}
+        {page === 'memory' && <MemoryLab ctx={ctx} />}
+        {page === 'audit' && <Audit ctx={ctx} />}
+        {page === 'connect' && <Connect ctx={ctx} />}
       </main>
+
+      <AttackSheet open={sheet} onClose={() => setSheet(false)} onChange={refresh} toast={toast} />
+      {toastMsg && (
+        <div className="toast" role="status">
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }
