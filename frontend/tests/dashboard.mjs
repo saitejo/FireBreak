@@ -41,7 +41,16 @@ try {
       await lab.getByText(/No cloud confirmation/).waitFor();
     }
     await lab.getByText('Run again').waitFor();
+    await lab.getByText('Without Hindsight', { exact: true }).waitFor();
+    await lab.getByText('Hindsight used · ' + (data.trace?.status === 'confirmed' ? 'Yes' : 'No')).waitFor();
   }
+  await page.locator('.compare').getByText('Hindsight used · No').waitFor();
+  const compare = page.waitForResponse(r => r.url().endsWith('/api/compare'));
+  await page.getByRole('button', { name: /Compare decisions/ }).click();
+  const comparison = await (await compare).json();
+  const used = comparison.memory_on.memory_trace?.status === 'confirmed';
+  await page.getByText('Decision evidence').waitFor();
+  await page.locator('.compare').getByText('Hindsight used · ' + (used ? 'Yes' : 'No')).waitFor();
   await page.goto(base + '/#agent');
   await page.getByRole('region', { name: 'Replay results' }).getByText('100% reduction').waitFor();
   await page.goto(base + '/#policies');

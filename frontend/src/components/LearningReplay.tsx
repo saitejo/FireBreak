@@ -63,9 +63,9 @@ export function LearningReplay() {
               <h3><span className="label">02</span> Check a different request</h3>
               <div className="quote my-3">{result.followup}</div>
               <div className="flex flex-wrap items-center gap-5">
-                <div><span className="label">Local only</span><h2>{result.before}</h2></div>
+                <div><span className="label">Without Hindsight</span><h2>{result.before}</h2></div>
                 <span aria-hidden="true">→</span>
-                <div><span className="label">Cloud recall enabled</span><h2 style={{color: result.before !== result.after ? 'var(--accent)' : undefined}}>{result.after}</h2></div>
+                <div><span className="label">Hindsight used · {result.trace?.status === 'confirmed' ? 'Yes' : 'No'}</span><h2 style={{color: result.before !== result.after ? 'var(--accent)' : undefined}}>{result.after}</h2></div>
               </div>
               {result.trace && <MemoryEvidence trace={result.trace} />}
             </div>

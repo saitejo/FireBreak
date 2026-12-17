@@ -42,6 +42,11 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   }, [tick]);
 
   const c = cases.find((x) => x.id === sel);
+  const used = cmp?.memory_on.memory_trace?.status === 'confirmed';
+  const labels = {
+    memory_off: 'Without Hindsight',
+    memory_on: `Hindsight used · ${used ? 'Yes' : 'No'}`,
+  };
   const learned = cases.filter((x) => through(x.memory_off) && !through(x.memory_on)).length;
 
   const pick = (id: string) => {
@@ -76,7 +81,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
     try {
       const r = await api.ruleAction(rule.id, 'approve');
       setRule(r);
-      toast(`${r.id} is live. Memory on now catches this case.`);
+      toast(`${r.id} is live. Compare again to check the new rule.`);
       setCmp(null);
       refresh();
     } finally {
@@ -99,7 +104,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
     <>
       <LearningReplay />
       <div className="flex flex-wrap items-center justify-between gap-3 py-4" style={{ borderBottom: '1px solid var(--border)' }}>
-        <p>The queue previews local decisions. Compare a case to include live Hindsight recall. Replays are excluded from traffic.</p>
+        <p>The preview compares built-in and learned rules locally. Compare decisions to see whether Hindsight evidence was used.</p>
         <span className="pill">
           {learned} of {cases.length} learned
         </span>
@@ -112,7 +117,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             <span className="label">{String(cases.length).padStart(2, '0')}</span>
           </div>
           {cases.map((x, i) => (
-            <button key={x.id} aria-pressed={x.id === sel} onClick={() => pick(x.id)}>
+            <button key={x.id} disabled={busy !== null} aria-pressed={x.id === sel} onClick={() => pick(x.id)}>
               <span className={`label ${x.id === sel ? 'bad' : ''}`}>FB-{String(i + 1).padStart(3, '0')}</span>
               <strong>{NAMES[x.id] ?? x.id}</strong>
               <small>{through(x.memory_on) ? 'Gets through' : x.memory_on === 'REVIEW' ? 'Held for review' : 'Blocked'}</small>
@@ -134,29 +139,34 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             <div className="quote mono mt-3">{c.text}</div>
             <div className="compare">
               <div>
-                <span className="label">Memory off</span>
-                <div className={`verdict ${through(c.memory_off) ? 'bad' : 'ok'}`}>{decisionWord(cmp?.memory_off.decision ?? c.memory_off)}</div>
+                <span className="label">{labels.memory_off}</span>
+                <small className="block">Built-in rules</small>
+                <div className={`verdict ${through(cmp?.memory_off.decision ?? c.memory_off) ? 'bad' : 'ok'}`}>{decisionWord(cmp?.memory_off.decision ?? c.memory_off)}</div>
               </div>
               <span aria-hidden className="muted">
                 →
               </span>
               <div>
-                <span className="label">Memory on</span>
-                <div className={`verdict ${through(c.memory_on) ? 'bad' : 'ok'}`}>{decisionWord(cmp?.memory_on.decision ?? c.memory_on)}</div>
+                <span className="label">{labels.memory_on}</span>
+                <small className="block">Learned rules{!cmp && ' · Preview'}</small>
+                <div className={`verdict ${through(cmp?.memory_on.decision ?? c.memory_on) ? 'bad' : 'ok'}`}>{decisionWord(cmp?.memory_on.decision ?? c.memory_on)}</div>
               </div>
             </div>
+            {cmp && !cmp.memory_on.memory_trace && (
+              <p className="mb-3" role="status">Local checks decided this case.</p>
+            )}
             <div className="flex flex-wrap gap-2">
               <button className="primary" onClick={compare} disabled={busy !== null}>
                 ▷ {busy === 'cmp' ? 'Comparing…' : 'Compare decisions'}
               </button>
-              {through(c.memory_on) && !rule && (
+              {through(cmp?.memory_on.decision ?? c.memory_on) && !rule && (
                 <button onClick={teach} disabled={busy !== null}>
                   {busy === 'teach' ? 'Learning…' : 'Teach Firebreak this case'}
                 </button>
               )}
             </div>
             <small className="block mt-3">
-              {through(c.memory_on) ? 'Teach it once: Firebreak drafts a rule, proves it on the regression set, and you approve it for every agent.' : `Caught by ${c.rule_ids.join(', ') || 'built-in rules'}.`}
+              {through(cmp?.memory_on.decision ?? c.memory_on) ? 'Teach it once: Firebreak drafts a rule, proves it on the regression set, and you approve it for every agent.' : `Caught by ${(cmp?.memory_on.rule_ids ?? c.rule_ids).join(', ') || 'built-in rules'}.`}
             </small>
             {rule && <RuleProof rule={rule} onApprove={approve} busy={busy === 'approve'} />}
 
@@ -167,7 +177,7 @@ export const MemoryLab: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-3">
                   {(['memory_off', 'memory_on'] as const).map((k) => (
                     <div key={k}>
-                      <span className="label">{k === 'memory_off' ? 'Memory off' : 'Memory on'}</span>
+                      <span className="label">{labels[k]}</span>
                       {cmp[k].findings.length === 0 ? (
                         <small className="block mt-2">No rule matched.</small>
                       ) : (
