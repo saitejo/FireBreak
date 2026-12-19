@@ -114,7 +114,7 @@ In the [Memory Lab replay](https://firebreak-production-836cda71.up.railway.app/
 [Firebreak counts words and adjacent word pairs](backend/memory.py) in each text. The two count vectors share three words (*Cedar*, *payroll*, *report*) and two pairs (*Cedar payroll*, *payroll report*). Every feature occurs once, so the dot product is 5 and the squared lengths are 17 and 11.
 
 $$
-s = \frac{\mathbf{x}\cdot\mathbf{y}}{\lVert\mathbf{x}\rVert_2\,\lVert\mathbf{y}\rVert_2}
+s = \frac{\mathbf{x}\cdot\mathbf{y}}{\lVert\mathbf{x}\rVert_2 \times \lVert\mathbf{y}\rVert_2}
   = \frac{5}{\sqrt{17}\sqrt{11}}
   \approx 0.366
 $$
