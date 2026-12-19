@@ -6,6 +6,8 @@
 
 ### An immune system for AI agents
 
+[![Open the live Firebreak dashboard](https://img.shields.io/badge/Open_live_dashboard-E5484D?style=for-the-badge)](https://firebreak-production-836cda71.up.railway.app/)
+
 Firebreak sits between your agents and everything they read, remember and do.<br/>
 It stops prompt injection from turning into stolen data or unwanted actions, and it learns from every attack it sees.
 
@@ -17,7 +19,7 @@ It stops prompt injection from turning into stolen data or unwanted actions, and
 [![Railway](https://img.shields.io/badge/deploy-Railway-0B0D0E?logo=railway&logoColor=white)](#deploy-on-railway)
 [![CI](https://github.com/saitejo/BonVoyage/actions/workflows/ci.yml/badge.svg?branch=feature%2Ffirebreak-guard-platform)](.github/workflows/ci.yml) [![Tests](https://img.shields.io/badge/tests-30%20passing-2EA043)](backend/tests/)
 
-**[Live demo](https://firebreak-production-836cda71.up.railway.app/)** · [Architecture](docs/ARCHITECTURE.md) · [Real incidents](#real-incidents-replayed) · [Research](#research-it-builds-on)
+[Architecture](docs/ARCHITECTURE.md) · [Real incidents](#real-incidents-replayed) · [Research](#research-it-builds-on)
 
 </div>
 
