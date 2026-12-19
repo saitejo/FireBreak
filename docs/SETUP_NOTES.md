@@ -1,37 +1,16 @@
-# Hack With Hyderabad 4.0 — Setup, Keys & Verified SDK Info (`FIREBREAK`)
+# Firebreak setup and SDK reference
 
-> Setup notes for the event: accounts, keys to create, and SDK details we verified.
+## 1. Integrations
 
----
+* **Hindsight** stores incident history and approved lessons for recall.
+* **Band AI** delivers alerts to a configured room.
+* **Groq** provides optional model inference.
 
-## 1. Hackathon & Submission Requirements
-
-* **Event:** Hack With Hyderabad 4.0 (Organized by Hack With India & Devnovate)
-* **Finals Date & Venue:** December 18, 2026 • Microsoft Office, Hyderabad
-* **Required Technology:**
-  1. **Hindsight** by Vectorize (memory must be central and visibly demonstrated)
-  2. **Band AI Desktop** (`https://www.band.ai` — all participants must download and use it)
-* **Optional LLM provider:** Groq (recommended models: `openai/gpt-oss-120b` and `qwen/qwen3-32b`; must handle function-calling errors cleanly)
-* **Judging Rubric (100%):**
-  * **Innovation (30%):** Beyond obvious chatbot territory; fresh take on a real B2B problem.
-  * **Use of Hindsight Memory (25%):** Memory is central; clear learning curve over interactions; uses `retain`, `recall`, `reflect`, Mental Models, Dispositions, and Directives.
-  * **Technical Implementation (20%):** Clean, well-architected, functional code; handles edge cases & Groq tool errors.
-  * **User Experience (15%):** Intuitive, story-driven 60-second demo.
-  * **Real-World Impact (10%):** Genuine business pain ($50–$500+/mo B2B value); realistic synthetic data.
-* **Mandatory Submission Deliverables:**
-  * GitHub repository with clean, documented code
-  * Demo video showing the agent in action
-  * Live Project Demo to judges
-  * Explanation of how Hindsight memory is used
-  * **Content Guide (ALL team members individually):** Article + Social Media post + Video
-
----
-
-## 2. Official Links, Promo Codes & Accounts to Create First
+## 2. Accounts and credentials
 
 | Platform | URL | Action & Credentials Needed |
 | :--- | :--- | :--- |
-| **Hindsight Cloud** | `https://ui.hindsight.vectorize.io` | Register → Billing → apply promo code **`MEMHACK1218`** for **$50 free credits** → create `HINDSIGHT_API_KEY`. API Base URL: `https://api.hindsight.vectorize.io` |
+| **Hindsight Cloud** | [Console](https://ui.hindsight.vectorize.io) | Create a key and set `HINDSIGHT_API_KEY` on the server. |
 | **Hindsight Docs & Repo** | `https://hindsight.vectorize.io/` • `https://github.com/hindsightai/hindsight` | Reference docs + local Docker fallback (`http://localhost:8888`) |
 | **Band AI Desktop** | Download and use [Band Desktop](https://www.band.ai). Add one alert agent to a room. Set `BAND_API_KEY` and `BAND_ROOM_ID` on the server. |
 | **Band SDK & MCP** | `https://github.com/band-ai/band-sdk-python` • `https://github.com/band-ai/band-mcp` | Python 3.11+ required |
@@ -73,7 +52,7 @@ Copy [the environment template](../.env.example) to an untracked .env file. Use 
 
 ### B. Band alerts
 
-[The outbound adapter](../backend/alerts.py) posts severity-filtered notifications to the configured room. A room UUID and the agent API key are both needed. Each participant must also use Band Desktop.
+[The outbound adapter](../backend/alerts.py) posts severity-filtered notifications to the configured room. A room UUID and the agent API key are both needed.
 
 ### C. `groq` Error Handling (`tool_use_failed`)
 * `openai/gpt-oss-120b` and `qwen/qwen3-32b` can raise `groq.BadRequestError` with `error.code == "tool_use_failed"` and `error.failed_generation` when reasoning tokens exhaust `max_completion_tokens` or JSON args drift.

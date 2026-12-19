@@ -124,7 +124,7 @@ def dashboard_ws(x_workspace: str | None = Header(default=None), x_firebreak_key
 
 def admin(ws: str = Depends(dashboard_ws), x_admin_token: str | None = Header(default=None)) -> str:
     """Policy changes. With ADMIN_TOKEN set, the token is required. Without it, only the public demo
-    workspace accepts changes (so the hackathon demo works); real workspaces fail closed."""
+    workspace accepts changes. All other workspaces fail closed."""
     if _admin_ok(x_admin_token):
         return "admin"
     if get_settings().ADMIN_TOKEN or ws != DEMO_WS:

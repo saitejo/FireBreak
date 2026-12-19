@@ -190,7 +190,7 @@ function App() {
           </div>
         </div>
       </nav>
-      <div className="notice"><span>Demo workspace · Use fictional data only.</span><strong>Built for Hack With Hyderabad 4.0</strong></div>
+      <div className="notice">Demo workspace · Use fictional data only.</div>
 
       <main id="main" className="ops">
         <PageHeader title={current.label} sub={SUB[page](overview)} live={connected} onRefresh={refresh} onPrimary={() => setSheet(true)} />

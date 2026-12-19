@@ -4,8 +4,6 @@
 
 # Firebreak
 
-**Built for Hack With Hyderabad 4.0**
-
 ### An immune system for AI agents
 
 Firebreak sits between your agents and everything they read, remember and do.<br/>
