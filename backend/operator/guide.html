@@ -5,54 +5,100 @@
 <main class="shell">
 <div class="eyebrow">● &nbsp; FIREBREAK / DEVELOPER REFERENCE</div>
 <h1>Integration guide</h1>
-<p class="lead">Connect a trusted backend and a support agent to the self-hosted USD refund gateway.</p>
+<p class="lead">Connect your trusted backend and AI agents to a private gateway for registered tool actions.</p>
 <div class="guide">
-<nav class="guide-nav" aria-label="Guide sections"><a href="#boundary">Trust boundary</a><a href="#deployment">Deployment</a><a href="#grant">Issue a grant</a><a href="#refund">Request a refund</a><a href="#operations">Operations</a><a href="#limits">Limits</a></nav>
+<nav class="guide-nav" aria-label="Guide sections"><a href="#boundary">Trust boundary</a><a href="#deployment">Deployment</a><a href="#handler">Tool handlers</a><a href="#grant">Issue a grant</a><a href="#action">Request an action</a><a href="#privacy">Private runs</a><a href="#reconcile">Receipt checks</a><a href="#operations">Operations</a><a href="#stripe">Stripe refunds</a></nav>
 <div>
 <section id="boundary"><div class="eyebrow">01 / ARCHITECTURE</div><h2>Trust boundary</h2>
-<p>Your trusted backend issues a charge-specific grant for a configured agent. The agent authenticates with its own credential and requests a refund using the grant ID, request ID and amount in cents. Firebreak resolves the charge and enforces the limits. The gateway alone holds the Stripe credential.</p>
-<p>The gateway checks per-grant and workspace daily limits in a transaction. A model and Hindsight are outside the authorization path.</p>
+<p>Your trusted backend independently approves an exact set of JSON arguments for one tool, agent and run. It issues a grant with an expiry and maximum call count. The agent authenticates with its own credential and submits an action request. Firebreak checks the grant before dispatching to the registered tool's fixed HTTPS endpoint.</p>
+<p>Register customer-hosted handlers for actions such as <code>email.send</code>, <code>records.read</code>, <code>files.share</code> and <code>tickets.update</code>. Your handlers implement the actual service integrations. Unregistered tools, changed arguments, expired or revoked grants, and exhausted call counts are denied.</p>
 </section>
-<section id="deployment"><div class="eyebrow">02 / CONFIGURATION</div><h2>Separate deployments</h2>
-<p>Run the public website with <code>FB_MODE=site</code> and a distinct <code>FB_INBOX_TOKEN</code> for the sales inbox. Keep gateway credentials off the website.</p>
-<p>For the gateway set <code>FB_MODE=gateway</code>, <code>FB_WORKSPACE</code>, <code>FB_DAILY_LIMIT_CENTS</code>, <code>FB_ISSUER_TOKEN</code>, <code>FB_OPERATOR_TOKEN</code>, <code>FB_STRIPE_KEY</code> and <code>FB_AGENTS</code>. The last is a JSON object mapping agent IDs to distinct bearer credentials. Tokens must be distinct, random ASCII strings of at least 32 characters. Configure <code>DATA_DIR</code> on persistent storage.</p>
-<p>Use test Stripe credentials during integration. Live keys additionally require <code>FB_ALLOW_LIVE=yes</code>. Store credentials in your secret manager and use TLS. Keep the issuer credential in the trusted backend and each agent credential with its own agent.</p>
+<section id="deployment"><div class="eyebrow">02 / CONFIGURATION</div><h2>Deploy the gateway</h2>
+<p>Set <code>FB_MODE=gateway</code>, <code>FB_WORKSPACE</code>, <code>FB_ISSUER_TOKEN</code>, <code>FB_OPERATOR_TOKEN</code> and <code>FB_AGENTS</code>. The last is a JSON object mapping agent IDs to bearer credentials. Set <code>FB_TOOLS</code> to a JSON object mapping tool names to <code>url</code>, <code>token</code>, <code>effect</code> and <code>version</code>.</p>
+<pre><code>{
+  "tickets.update": {
+    "url": "https://tools.example/tickets/update",
+    "token": "&lt;unique handler credential&gt;",
+    "effect": "write",
+    "version": "v1"
+  }
+}</code></pre>
+<p>This is a configuration example. Replace the URL and credential before startup. Effects can be <code>read</code>, <code>private_read</code>, <code>write</code> or <code>external</code>. Credentials must be distinct, random ASCII strings of at least 32 characters. Use a secret manager and TLS. Store <code>DATA_DIR</code> on persistent private storage.</p>
+<p>Keep issuer credentials with the trusted backend, agent credentials with their respective agents, and operator credentials with authorized reviewers. Configure the website separately in <code>FB_MODE=site</code> with <code>FB_INBOX_TOKEN</code>. Restrict direct access to handlers and keep their service credentials in the gateway.</p>
 </section>
-<section id="grant"><div class="eyebrow">03 / TRUSTED BACKEND</div><h2>Issue a grant</h2>
-<p><code>POST /v1/grants</code> requires the issuer bearer credential. Set an expiry in Unix seconds within 24 hours. Identifiers use letters, digits, underscores or hyphens. The charge must be a Stripe charge ID.</p>
+<section id="handler"><div class="eyebrow">03 / CUSTOMER HANDLER</div><h2>Implement a tool endpoint</h2>
+<p>Each registered tool has a fixed HTTPS endpoint. Firebreak sends a POST with the handler bearer credential and an <code>Idempotency-Key</code> equal to the operation ID. The JSON body has this shape.</p>
+<pre><code>{
+  "operation_id": "example_operation",
+  "tool": "tickets.update",
+  "agent": "support",
+  "run_id": "run_123",
+  "arguments": {"ticket_id": "ticket_42", "priority": "normal"}
+}</code></pre>
+<p>Authenticate the gateway, validate the arguments and perform the action. Return HTTP 200 with <code>application/json</code> and the matching operation ID.</p>
+<pre><code>{
+  "operation_id": "example_operation",
+  "result": {"updated": true}
+}</code></pre>
+<p>Use the operation ID to deduplicate at the handler. Return an object as <code>result</code>. Arguments and results support JSON objects, arrays, strings, booleans, null and safe integers. Use decimal strings for fractional values. Keep responses small and avoid unnecessary private data.</p>
+</section>
+<section id="grant"><div class="eyebrow">04 / TRUSTED BACKEND</div><h2>Issue a grant</h2>
+<p><code>POST /v1/action-grants</code> requires the issuer bearer credential. Set an expiry in Unix seconds within 24 hours and a call limit from 1 to 1000. The example grants one call.</p>
 <pre><code>EXPIRES_AT=$(( $(date +%s) + 3600 ))
-curl "$GATEWAY/v1/grants" \
+curl "$GATEWAY/v1/action-grants" \
   -H "Authorization: Bearer $ISSUER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "grant_id": "grant_123",
     "agent": "support",
-    "charge": "ch_Example123",
-    "limit_cents": 2500,
-    "expires_at": '"$EXPIRES_AT"'
+    "run_id": "run_123",
+    "tool": "tickets.update",
+    "arguments": {"ticket_id": "ticket_42", "priority": "normal"},
+    "expires_at": '"$EXPIRES_AT"',
+    "max_calls": 1
   }'</code></pre>
-<p>Replace the example charge and expiry with a real test charge and a future timestamp within the allowed window. Repeating an identical grant is safe. Reusing its ID with different fields returns a conflict.</p>
+<p>The gateway binds the grant to the configured destination, version, effect and exact arguments. Your backend must independently decide whether the action is appropriate before issuing the grant.</p>
 </section>
-<section id="refund"><div class="eyebrow">04 / SUPPORT AGENT</div><h2>Request a refund</h2>
-<p><code>POST /v1/refunds</code> requires the configured agent bearer credential. The agent cannot choose a charge or supply a Stripe key.</p>
-<pre><code>curl "$GATEWAY/v1/refunds" \
+<section id="action"><div class="eyebrow">05 / AGENT</div><h2>Request an action</h2>
+<p><code>POST /v1/actions</code> requires the configured agent bearer credential. Use the same run, tool and arguments as the grant.</p>
+<pre><code>curl "$GATEWAY/v1/actions" \
   -H "Authorization: Bearer $AGENT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
+    "run_id": "run_123",
     "grant_id": "grant_123",
     "request_id": "request_123",
-    "amount_cents": 1200
+    "tool": "tickets.update",
+    "arguments": {"ticket_id": "ticket_42", "priority": "normal"}
   }'</code></pre>
-<p>The response includes <code>operation_id</code>, <code>status</code> and <code>amount_cents</code>. Retry the same request ID with the same grant and amount after a transport failure. A changed payload conflicts. A submitted refund has a provider receipt, which does not guarantee settlement.</p>
-<p>Pending or unknown operations retain their reservation. Review them in the console before taking further action. Avoid issuing a new request ID for an uncertain refund.</p>
+<p>A fresh completed response includes an operation ID and result. Repeating the same request ID returns the recorded status without dispatching again. Preserve request IDs across retries and restarts. A replay may omit the original result.</p>
+<p>Timeouts and invalid handler responses can leave an operation unknown. Check the handler's own records using the operation ID before deciding what happened. Avoid creating a new request ID for an uncertain action.</p>
 </section>
-<section id="operations"><div class="eyebrow">05 / OPERATOR</div><h2>Review and reconcile</h2>
-<p>Use the <a href="/console"><strong>operator console</strong></a> with the operator credential to inspect grant usage, revoke grants, view audit events and reconcile unresolved operations. Revocation prevents future reservations.</p>
-<p><code>GET /v1/overview</code> returns workspace state. <code>DELETE /v1/grants/{grant_id}</code> revokes a grant. <code>POST /v1/operations/{operation_id}/reconcile</code> accepts a JSON <code>refund_id</code>. The gateway verifies the Stripe receipt, charge, amount and operation metadata before accepting it.</p>
+<section id="privacy"><div class="eyebrow">06 / A7 + A8</div><h2>Private runs and external actions</h2>
+<p>A7 tracks private-read reservations by workspace and run. After a private read, an external action in that run is blocked unless an authorized operator approves the exact external grant. A private read counts even when its outcome is uncertain.</p>
+<p>A8 lets the operator review an active external grant in the <a href="/console"><strong>console</strong></a>. The operator obtains the exact JSON arguments independently from the trusted issuer, enters them in the review form, checks the grant, agent, run, generation, tool version and handler URL, then approves one call. The gateway verifies the arguments against the existing grant. Approval cannot change the grant.</p>
+<p>Approval lasts up to five minutes and cannot outlive the grant. A subsequent private read invalidates it. The next authorized external reservation consumes the approval. If the generation or call count changes before approval, refresh and review the current grant again.</p>
+<p><code>POST /v1/action-grants/{grant_id}/approve</code> requires the operator credential and a JSON object containing <code>agent</code>, <code>run_id</code>, <code>tool</code>, <code>arguments</code>, <code>generation</code> and <code>used_calls</code>. Obtain the generation and used-call count from the operator overview. The console keeps entered arguments in memory while reviewing and clears them on close, refresh or disconnect.</p>
 </section>
-<section id="limits"><div class="eyebrow">06 / SCOPE</div><h2>Security limits</h2>
-<p>Firebreak supports USD refunds for paid, captured Stripe charges. The workspace daily cap resets at UTC midnight. <code>FB_BURST_CENTS</code> limits gross reservations across midnight, refilling at the daily cap per 86,400 seconds. Declines consume burst credit. <code>FB_UNRESOLVED_LIMIT_CENTS</code> caps pending and unknown amounts across all days. Each defaults to the daily limit. Requests above either ceiling cannot run. A submitted receipt releases unresolved capacity but still consumes the grant and daily allowance. Pending, unknown and submitted operations count against the cap. A preflight decline releases grant and daily capacity. Never issue a second grant to retry an uncertain refund.</p>
-<p>Your backend is responsible for deciding which grants to issue. Protect bearer credentials, restrict network access to the gateway, and monitor audit records. The console keeps the entered credential in page memory until disconnect or reload.</p>
+<section id="reconcile"><div class="eyebrow">07 / A10 RECEIPT CHECK</div><h2>Verify an unresolved action</h2>
+<p>An unresolved action may already have executed. If the original handler supports receipt lookup, an operator can use <strong>Verify handler receipt</strong> in the console. Obtain the exact original arguments independently from the trusted issuer and enter them as a JSON object.</p>
+<p><code>POST /v1/action-operations/{operation_id}/reconcile</code> takes <code>tool</code> and <code>arguments</code> with the operator credential. The gateway checks the original scope and sends a GET to the registered handler URL with <code>operation_id</code> as a query parameter. It uses the handler credential. The gateway does not resend the action or restore the consumed call.</p>
+<p>The handler must support this GET and return HTTP 200 with <code>application/json</code> containing exactly the operation ID, tool name and completed status.</p>
+<pre><code>{
+  "operation_id": "example_operation",
+  "tool": "tickets.update",
+  "status": "completed"
+}</code></pre>
+<p>Only a verified matching receipt resolves the operation. If the handler lacks receipt support, is unavailable, or cannot verify completion, the operation remains unresolved. Investigate the handler's records and avoid sending the action again with a new request ID.</p>
+</section>
+<section id="operations"><div class="eyebrow">08 / OPERATOR</div><h2>Review the workspace</h2>
+<p>Use the <a href="/console"><strong>operator console</strong></a> to inspect registered tools, grant usage, unresolved actions and audit events. Revoke a tool grant to prevent future reservations. Revocation cannot undo an action already dispatched.</p>
+<p><code>GET /v1/overview</code> returns workspace state. <code>DELETE /v1/action-grants/{grant_id}</code> revokes a tool grant. The gateway stores a binding of the arguments and omits the arguments from its grant view. Protect the ledger and restrict access to audit records.</p>
+</section>
+<section id="stripe"><div class="eyebrow">09 / OPTIONAL ADAPTER</div><h2>Stripe refunds</h2>
+<p>The separate Stripe adapter supports bounded USD refunds on paid, captured charges. Configure the Stripe key and limits only when this adapter is needed. Live keys require the explicit <code>FB_ALLOW_LIVE=yes</code> opt-in.</p>
+<p>Trusted backends issue charge-specific grants through <code>POST /v1/grants</code>. Agents use <code>POST /v1/refunds</code> with a grant ID, request ID and amount in cents. The gateway retains the Stripe credential. Review unresolved refunds in the console and reconcile with a verified Stripe refund ID.</p>
+<p>Use test credentials for integration. A submitted refund has a provider receipt and may still be awaiting settlement. The optional calculator on the home page helps size refund limits.</p>
 </section>
 </div></div>
 </main>

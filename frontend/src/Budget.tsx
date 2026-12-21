@@ -16,9 +16,9 @@ export default function Budget() {
   ];
   return <section id="budget" className="budget wrap">
     <div className="section-heading">
-      <div className="eyebrow"><span className="eyeline"/> POLICY CALCULATOR</div>
-      <h2>Size your refund limits.</h2>
-      <p>Set your limits in whole US dollars. Check how much the gateway could admit during a busy period, even across midnight. These calculations stay in your browser.</p>
+      <div className="eyebrow"><span className="eyeline"/> OPTIONAL / STRIPE REFUNDS</div>
+      <h2>Size Stripe refund limits.</h2>
+      <p>For the specialized Stripe refund workflow, set your limits in whole US dollars. Check how much the gateway could admit during a busy period, even across midnight. These calculations stay in your browser.</p>
     </div>
     <div className="budget-grid">
       <div>

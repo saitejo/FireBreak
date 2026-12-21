@@ -81,3 +81,9 @@ Against A9, simulate a provider committing a write whose response is lost. An op
 ## A11 premeasurement contract · run containment
 
 Compare A10 and A11 on a shared run across two agents, a public/private read, a write, and an external send with prior review. After an operator stops the run, require zero fresh handler calls, no new grants or approvals for that run even after restart, and successful independent control traffic. Preserve receipt lookups and pre-stop replay. Measure the cost of a permanent stop, including any work already admitted. Protect the run even if stopped before first grant issuance. Do not claim cancellation of in-flight work or coverage of independent provider adapters without run identifiers.
+
+**A11 versus A10 (fe5001d).** [Two-agent restart test](experiments/run_stop.py) changed new dispatches after the stop request from 4/4 to 0/4, fresh grants and reviews from HTTP 200 to 403, and kept the independent run at 1/1. Replay returned the original receipt in both. [Race and scope tests](backend/tests/test_run_stop.py) checked the durable event order, same ID in another workspace, recovery after stop, and a stop before issuance. One reservation deliberately admitted before stopping could still finish. Recovery of authority requires a new isolated run. No reset endpoint.
+
+## A12 premeasurement contract · separate adapter credentials
+
+A11 uses one agent registry across tools and optional Stripe refunds, whose grants have no run identifier. In a hybrid process, attempt to issue a tool and refund grant to the same agent, and try both credentials against both routes. Require separate names and tokens, refusal to boot with shared or missing mappings, denial of cross-role issuance and execution, and continued single-adapter compatibility. Preserve authorized hybrid calls. This is an intentional migration for hybrid operators. Also require startup to reject unedited public builder placeholders.

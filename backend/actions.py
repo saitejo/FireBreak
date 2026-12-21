@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS action_operations (
 );
 CREATE INDEX IF NOT EXISTS action_unresolved ON action_operations(workspace,status,created_at);
 CREATE INDEX IF NOT EXISTS action_grant_usage ON action_operations(workspace,grant_id);
+CREATE TABLE IF NOT EXISTS action_stops (
+ workspace TEXT NOT NULL, run_id TEXT NOT NULL, stopped_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace,run_id)
+);
 CREATE TABLE IF NOT EXISTS action_reviews (
  workspace TEXT NOT NULL, grant_id TEXT NOT NULL, generation INTEGER NOT NULL,
  used_calls INTEGER NOT NULL, approved_until INTEGER NOT NULL,
@@ -72,6 +76,8 @@ class ActionLedger:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             try:
+                if "run_id" not in {r["name"] for r in db.execute("PRAGMA table_info(action_events)")}:
+                    db.execute("ALTER TABLE action_events ADD COLUMN run_id TEXT")
                 columns = {r["name"] for r in db.execute("PRAGMA table_info(action_operations)")}
                 if "effect" not in columns:
                     # Earlier versions didn't record effects. Treat previous calls as potentially private.
@@ -109,10 +115,10 @@ class ActionLedger:
             db.close()
 
     @staticmethod
-    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None):
+    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp) VALUES(?,?,?,?,?,?)",
-            (workspace, event, reason, grant_id, operation_id, int(time.time())),
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id) VALUES(?,?,?,?,?,?,?)",
+            (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id),
         )
 
     @contextmanager
@@ -136,6 +142,22 @@ class ActionLedger:
                 db.execute("RELEASE action")
                 db.commit()
 
+    @staticmethod
+    def _require_running(db, workspace, run_id):
+        if db.execute("SELECT 1 FROM action_stops WHERE workspace=? AND run_id=?", (workspace, run_id)).fetchone():
+            raise Denied("run_stopped")
+
+    def stop(self, workspace, run_id):
+        """Fence future admissions, even when the run has no grants yet."""
+        with self._transaction(workspace, "stop") as db:
+            _id(run_id)
+            result = db.execute("INSERT OR IGNORE INTO action_stops VALUES(?,?,?)",
+                                (workspace, run_id, int(time.time())))
+            if result.rowcount:
+                self._event(db, workspace, "run_stopped", run_id=run_id)
+            return dict(db.execute("SELECT run_id, stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
+                                   (workspace, run_id)).fetchone())
+
     def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
@@ -144,6 +166,7 @@ class ActionLedger:
             _binding(binding)
             _positive(expires_at)
             _positive(max_calls)
+            self._require_running(db, workspace, run_id)
             row = db.execute(
                 "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
             ).fetchone()
@@ -182,6 +205,7 @@ class ActionLedger:
     def approve(self, workspace, grant_id, agent, run_id, tool, binding, generation, used_calls):
         """Authorize the next external reservation at one precise private-read generation."""
         with self._transaction(workspace, "approve") as db:
+            self._require_running(db, workspace, run_id)
             grant = db.execute("SELECT * FROM action_grants WHERE workspace=? AND grant_id=?",
                                (workspace, grant_id)).fetchone()
             now = int(time.time())
@@ -227,6 +251,7 @@ class ActionLedger:
                 if previous["run_id"] != run_id or previous["grant_id"] != grant_id:
                     raise Denied("request_conflict")
                 return self._receipt(previous, False)
+            self._require_running(db, workspace, run_id)
             now = int(time.time())
             if grant["revoked"]:
                 raise Denied("grant_revoked")
@@ -315,11 +340,12 @@ class ActionLedger:
                          SELECT run_id, count(*) AS generation FROM action_operations
                          WHERE workspace=? AND effect IN ('private_read','legacy') GROUP BY run_id
                        )
-                       SELECT g.*, coalesce(h.generation,0) AS generation, r.approved_until
+                       SELECT g.*, coalesce(h.generation,0) AS generation, r.approved_until, s.stopped_at
                        FROM action_grants g LEFT JOIN history h ON g.run_id=h.run_id
+                       LEFT JOIN action_stops s ON s.workspace=g.workspace AND s.run_id=g.run_id
                        LEFT JOIN action_reviews r ON r.workspace=g.workspace AND r.grant_id=g.grant_id
                          AND r.generation=h.generation AND r.used_calls=g.used_calls
-                         AND g.revoked=0 AND r.approved_until>?
+                         AND s.stopped_at IS NULL AND g.revoked=0 AND r.approved_until>?
                        WHERE g.workspace=? ORDER BY g.created_at DESC,g.rowid DESC""",
                     (workspace, int(time.time()), workspace)
                 )]

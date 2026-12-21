@@ -284,6 +284,10 @@ def create_app(env=None, *, transport=None):
             return app.state.actions.issue(workspace, binding=tools[body.tool].binding(body.arguments),
                                            **body.model_dump(exclude={"arguments"}))
 
+        @app.delete("/v1/action-runs/{run_id}", dependencies=[Depends(reviewer)])
+        def stop_run(run_id: Identifier):
+            return app.state.actions.stop(workspace, run_id)
+
         @app.delete("/v1/action-grants/{grant_id}", dependencies=[Depends(reviewer)])
         def revoke_action(grant_id: Identifier):
             return app.state.actions.revoke(workspace, grant_id)

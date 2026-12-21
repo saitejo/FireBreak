@@ -9,6 +9,9 @@ const el = (tag, text, className) => {
 let mode = '';
 let credential = '';
 let busy = false;
+let review = null;
+let previewArguments = null;
+let reconciliation = null;
 const money = cents => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(cents) / 100);
 const date = seconds => new Date(Number(seconds) * 1000).toLocaleString();
 function notice(message, error = false) {
@@ -74,9 +77,62 @@ function renderInbox(rows) {
     box.append(card);
   });
 }
+function renderActions(data) {
+  byId('tool-count').textContent = data.tools.length;
+  byId('call-count').textContent = data.grants.reduce((sum, grant) => sum + grant.used_calls, 0);
+  byId('action-count').textContent = data.unresolved.length;
+  tableRows('tools', data.tools, tool => [tool.name, tool.effect, tool.version, tool.url], 4);
+  tableRows('tool-grants', data.grants, grant => {
+    const identity = el('div');
+    identity.append(el('strong', grant.grant_id), el('div', grant.tool, 'mono'));
+    const state = grant.stopped_at != null ? 'Run stopped' : grant.revoked ? 'Revoked' : Date.now() / 1000 >= grant.expires_at ? 'Expired' : grant.used_calls >= grant.max_calls ? 'Exhausted' : 'Active';
+    const revoke = button('Revoke tool grant', () => {
+      if (window.confirm('Revoke tool grant ' + grant.grant_id + '? Future requests will be denied.')) {
+        action(() => api('/v1/action-grants/' + encodeURIComponent(grant.grant_id), 'DELETE'), 'Tool grant revoked.');
+      }
+    });
+    revoke.disabled = state !== 'Active';
+    const controls = el('div', null, 'grant-controls');
+    const tool = data.tools.find(item => item.name === grant.tool);
+    identity.append(el('div', 'Private-read generation: ' + grant.generation, 'muted'));
+    if (state === 'Active' && tool && tool.effect === 'external' && grant.generation > 0) {
+      controls.append(button('Review external grant', () => openReview(grant, tool)));
+    }
+    if (grant.approved_until) identity.append(el('div', 'One-call approval until ' + date(grant.approved_until), 'muted'));
+    controls.append(revoke);
+    if (grant.stopped_at == null) controls.append(button('Stop run', () => {
+      if (window.confirm('Permanently stop tool run ' + grant.run_id + ' for every agent? Already admitted actions can finish. Separate refund grants are unchanged.')) {
+        action(() => api('/v1/action-runs/' + encodeURIComponent(grant.run_id), 'DELETE'), 'Tool run stopped.');
+      }
+    }));
+    return [identity, grant.agent + ' / ' + grant.run_id, grant.used_calls + ' / ' + grant.max_calls, date(grant.expires_at), state, controls];
+  }, 6);
+  const unresolved = byId('tool-unresolved');
+  unresolved.replaceChildren();
+  if (!data.unresolved.length) empty(unresolved, 'No unresolved actions.');
+  data.unresolved.forEach(op => {
+    const card = el('article', null, 'card');
+    card.append(el('div', op.status.toUpperCase(), 'eyebrow'),
+      el('h3', op.operation_id, 'mono'), el('p', 'Grant: ' + op.grant_id + ' · Agent: ' + op.agent + ' · Run: ' + op.run_id, 'mono'),
+      el('p', 'Request: ' + op.request_id, 'mono'));
+    const grant = data.grants.find(item => item.grant_id === op.grant_id);
+    const tool = grant && data.tools.find(item => item.name === grant.tool);
+    if (grant && tool) {
+      card.append(button('Verify handler receipt', () => openReconciliation(op, grant, tool)));
+    } else {
+      card.append(el('p', 'Receipt verification is unavailable for this tool in the current registry.', 'muted'));
+    }
+    unresolved.append(card);
+  });
+  tableRows('tool-events', data.events, event => [date(event.timestamp), event.event, event.run_id, event.grant_id, event.operation_id, event.reason], 6);
+}
 function renderGateway(data) {
   byId('workspace-name').textContent = data.workspace;
-  byId('environment').textContent = data.live ? 'LIVE STRIPE' : 'TEST STRIPE';
+  byId('action-section').hidden = !data.actions;
+  byId('refund-section').hidden = !Array.isArray(data.grants);
+  byId('environment').textContent = Array.isArray(data.grants) ? (data.live ? 'LIVE STRIPE' : 'TEST STRIPE') : 'TOOL GATEWAY';
+  if (data.actions) renderActions(data.actions);
+  if (!Array.isArray(data.grants)) return;
   byId('limits').textContent = 'Unresolved ' + money(data.outstanding_cents) + ' of ' + money(data.unresolved_limit_cents) + ' · Burst capacity ' + money(data.burst_cents);
   byId('spent').textContent = money(data.used_cents);
   byId('daily').textContent = money(data.daily_limit_cents);
@@ -117,17 +173,138 @@ function renderGateway(data) {
   });
   tableRows('events', data.events, e => [date(e.timestamp), e.event, [e.grant_id, e.agent].filter(Boolean).join(' / ') || '—', e.operation_id, e.reason], 5);
 }
+function clearReview() {
+  review = null;
+  previewArguments = null;
+  byId('review-arguments').value = '';
+  byId('review-json').textContent = '';
+  byId('review-context').replaceChildren();
+  byId('review-error').textContent = '';
+  byId('review-preview').hidden = true;
+  if (byId('tool-review').open) byId('tool-review').close();
+}
+function openReview(grant, tool) {
+  clearReview();
+  review = { grant_id: grant.grant_id, agent: grant.agent, run_id: grant.run_id, tool: grant.tool,
+    generation: grant.generation, used_calls: grant.used_calls };
+  const context = byId('review-context');
+  for (const [label, value] of [
+    ['Grant', grant.grant_id], ['Tool', grant.tool], ['Agent', grant.agent], ['Run', grant.run_id],
+    ['Private-read generation', grant.generation], ['Calls used', grant.used_calls],
+    ['Version', tool.version], ['Handler URL', tool.url]
+  ]) context.append(el('div', label + ': ' + value));
+  byId('tool-review').showModal();
+  byId('review-arguments').focus();
+}
+function canonical(value, depth = 0) {
+  if (depth > 16) throw new Error('Arguments are nested too deeply.');
+  if (Array.isArray(value)) return value.map(item => canonical(item, depth + 1));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key], depth + 1)]));
+  }
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new Error('Use safe integers or decimal strings.');
+  return value;
+}
+byId('review-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!review) return;
+  try {
+    const parsed = JSON.parse(byId('review-arguments').value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Enter a JSON object.');
+    previewArguments = canonical(parsed);
+    byId('review-json').textContent = JSON.stringify(previewArguments, null, 2);
+    byId('review-error').textContent = '';
+    byId('review-preview').hidden = false;
+    byId('approve-call').focus();
+  } catch (error) {
+    previewArguments = null;
+    byId('review-preview').hidden = true;
+    byId('review-json').textContent = '';
+    byId('review-error').textContent = error instanceof SyntaxError ? 'Enter valid JSON.' : error.message;
+  }
+});
+byId('review-arguments').addEventListener('input', () => {
+  previewArguments = null;
+  byId('review-preview').hidden = true;
+  byId('review-json').textContent = '';
+  byId('review-error').textContent = '';
+});
+byId('approve-call').addEventListener('click', () => {
+  if (!review || previewArguments === null || busy) return;
+  const { grant_id, ...scope } = review;
+  const body = { ...scope, arguments: previewArguments };
+  clearReview();
+  action(() => api('/v1/action-grants/' + encodeURIComponent(grant_id) + '/approve', 'POST', body), 'One-call approval recorded.');
+});
+byId('cancel-review').addEventListener('click', clearReview);
+byId('tool-review').addEventListener('cancel', event => { event.preventDefault(); clearReview(); });
+function clearReconciliation() {
+  reconciliation = null;
+  byId('reconcile-arguments').value = '';
+  byId('reconcile-context').replaceChildren();
+  byId('reconcile-error').textContent = '';
+  if (byId('operation-reconcile').open) byId('operation-reconcile').close();
+}
+function openReconciliation(op, grant, tool) {
+  clearReconciliation();
+  reconciliation = { operation_id: op.operation_id, tool: grant.tool };
+  const context = byId('reconcile-context');
+  for (const [label, value] of [
+    ['Operation', op.operation_id], ['Grant', op.grant_id], ['Tool', grant.tool],
+    ['Agent', op.agent], ['Run', op.run_id], ['Version', tool.version], ['Handler URL', tool.url]
+  ]) context.append(el('div', label + ': ' + value));
+  byId('operation-reconcile').showModal();
+  byId('reconcile-arguments').focus();
+}
+byId('reconcile-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!reconciliation || busy) return;
+  let args;
+  try {
+    args = JSON.parse(byId('reconcile-arguments').value);
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Enter a JSON object.');
+    args = canonical(args);
+  } catch (error) {
+    byId('reconcile-error').textContent = error instanceof SyntaxError ? 'Enter valid JSON.' : error.message;
+    return;
+  }
+  const { operation_id, tool } = reconciliation;
+  busy = true;
+  byId('verify-receipt').disabled = true;
+  byId('reconcile-error').textContent = '';
+  try {
+    await api('/v1/action-operations/' + encodeURIComponent(operation_id) + '/reconcile', 'POST', { tool, arguments: args });
+    clearReconciliation();
+    await refresh();
+    notice('Handler receipt verified. Operation reconciled.');
+  } catch (error) {
+    if (reconciliation) byId('reconcile-error').textContent = 'Receipt could not be verified: ' + (error.message || 'Request failed') + '. No action was resent.';
+    else notice('Receipt verification completed, but refresh failed: ' + (error.message || 'Request failed'), true);
+  } finally {
+    busy = false;
+    byId('verify-receipt').disabled = false;
+  }
+});
+byId('cancel-reconcile').addEventListener('click', () => { if (!busy) clearReconciliation(); });
+byId('operation-reconcile').addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!busy) clearReconciliation();
+});
 async function refresh() {
+  clearReview();
+  clearReconciliation();
   if (mode === 'site') renderInbox(await api('/v1/pilots'));
   else if (mode === 'gateway') renderGateway(await api('/v1/overview'));
 }
 function disconnect() {
+  clearReview();
+  clearReconciliation();
   credential = '';
   byId('token').value = '';
   byId('workspace').hidden = true;
   byId('session').hidden = true;
   byId('connect-form').hidden = false;
-  for (const id of ['applications', 'grants', 'unresolved', 'events', 'workspace-name', 'spent', 'daily', 'unresolved-count', 'environment', 'limits']) byId(id).replaceChildren();
+  for (const id of ['applications', 'grants', 'unresolved', 'events', 'workspace-name', 'spent', 'daily', 'unresolved-count', 'environment', 'limits', 'tool-count', 'call-count', 'action-count', 'tools', 'tool-grants', 'tool-unresolved', 'tool-events']) byId(id).replaceChildren();
   notice('Disconnected.');
 }
 byId('connect-form').addEventListener('submit', async event => {
@@ -161,7 +338,7 @@ byId('disconnect').addEventListener('click', () => { if (!busy) disconnect(); })
     const data = await response.json();
     if (!['site', 'gateway'].includes(data.mode)) throw new Error();
     mode = data.mode;
-    byId('mode').textContent = mode === 'site' ? 'Website deployment · pilot application inbox' : 'Gateway deployment · refund operations';
+    byId('mode').textContent = mode === 'site' ? 'Website deployment · pilot application inbox' : 'Gateway deployment · authorized operations';
     byId('connect-button').disabled = false;
   } catch {
     byId('mode').textContent = 'Deployment status unavailable. Reload to retry.';
