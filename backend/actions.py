@@ -236,6 +236,11 @@ class ActionLedger:
                 raise Denied("call_limit")
             if effect not in ("read", "private_read", "external", "write"):
                 raise Denied("invalid_input")
+            if effect in ("write", "external") and db.execute(
+                """SELECT 1 FROM action_operations WHERE workspace=? AND grant_id=?
+                   AND status IN ('pending','unknown') LIMIT 1""", (workspace, grant_id)
+            ).fetchone():
+                raise Denied("unresolved_action")
             if effect == "external":
                 generation = self._generation(db, workspace, run_id)
                 if generation:

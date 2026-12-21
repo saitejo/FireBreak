@@ -92,13 +92,15 @@ def test_finish_unknown_holds_capacity_and_completion_is_terminal(setup):
     op = first["operation_id"]
     assert ledger.finish("ws", op, "unknown")["status"] == "unknown"
     assert reserve(ledger)["status"] == "unknown"
-    reserve(ledger, "second")
-    reserve(ledger, "third")
-    denied("call_limit", reserve, ledger, "fourth")
+    denied("unresolved_action", reserve, ledger, "second")
     assert ledger.finish("ws", op, "completed")["status"] == "completed"
     assert ledger.finish("ws", op, "completed")["fresh"] is False
     denied("invalid_transition", ledger.finish, "ws", op, "unknown")
-    assert len(ledger.overview("ws")["unresolved"]) == 2
+    second = reserve(ledger, "second")
+    ledger.finish("ws", second["operation_id"], "completed")
+    reserve(ledger, "third")
+    denied("call_limit", reserve, ledger, "fourth")
+    assert len(ledger.overview("ws")["unresolved"]) == 1
     restarted = ActionLedger(path)
     assert reserve(restarted)["operation_id"] == op
     assert reserve(restarted)["status"] == "completed"
@@ -126,7 +128,7 @@ def test_invalid_inputs_and_failed_finish_are_audited(setup):
     assert "bad id" not in json.dumps(overview)
 
 
-def test_concurrent_distinct_requests_never_exceed_limit(setup):
+def test_concurrent_distinct_write_requests_are_serialized(setup):
     _, path, _ = setup
 
     def attempt(i):
@@ -138,11 +140,28 @@ def test_concurrent_distinct_requests_never_exceed_limit(setup):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         results = list(pool.map(attempt, range(20)))
-    assert sum(isinstance(result, dict) and result["fresh"] for result in results) == 3
-    assert results.count("call_limit") == 17
+    assert sum(isinstance(result, dict) and result["fresh"] for result in results) == 1
+    assert results.count("unresolved_action") == 19
     overview = ActionLedger(path).overview("ws")
-    assert overview["grants"][0]["used_calls"] == 3
-    assert len(overview["unresolved"]) == 3
+    assert overview["grants"][0]["used_calls"] == 1
+    assert len(overview["unresolved"]) == 1
+
+
+def test_concurrent_distinct_read_requests_never_exceed_limit(setup):
+    ledger, _, expiry = setup
+    ledger.issue("ws", "reads", "agent", "run2", "records.read", BINDING, expiry, 3)
+
+    def attempt(i):
+        try:
+            return ledger.reserve("ws", "agent", "run2", "reads", f"req{i}", "records.read", BINDING,
+                                  effect="private_read")["fresh"]
+        except Denied as exc:
+            return exc.reason
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(attempt, range(20)))
+    assert results.count(True) == 3
+    assert results.count("call_limit") == 17
 
 
 def test_concurrent_retries_only_one_fresh(setup):
