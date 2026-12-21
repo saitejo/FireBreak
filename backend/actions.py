@@ -306,10 +306,10 @@ class ActionLedger:
             ).fetchone()
             if not row:
                 raise Denied("operation_not_found")
-            if row["status"] == status:
+            # A verified receipt may arrive while the original dispatch still waits.
+            # A late timeout adds no information to a confirmed outcome.
+            if row["status"] in (status, "completed"):
                 return self._receipt(row, False)
-            if row["status"] == "completed":
-                raise Denied("invalid_transition")
             db.execute("UPDATE action_operations SET status=? WHERE workspace=? AND operation_id=?",
                        (status, workspace, operation_id))
             self._event(db, workspace, status, grant_id=row["grant_id"], operation_id=operation_id)

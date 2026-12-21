@@ -341,7 +341,9 @@ def create_app(env=None, *, transport=None):
             op = receipt["operation_id"]
             result = handler.send(op, agent, body, transport)
             status = "unknown" if result is None else "completed"
-            ledger.finish(workspace, op, status)
+            final = ledger.finish(workspace, op, status)
+            if result is None and final["status"] == "completed":
+                return final  # Receipt only. A concurrent lookup already proved completion.
             return {"operation_id": op, "fresh": True, "status": status,
                     **({"result": result} if result is not None else {})}
 

@@ -31,3 +31,14 @@ def test_receipt_failures_never_clear_hold(tmp_path, failure):
         assert handler.lookups == [original["operation_id"]]
         assert c.post("/v1/actions", headers=auth(AGENT), json=call(g, "another")).status_code == 403
         assert len(handler.calls) == 1
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_delayed_timeout_is_weaker_evidence_than_receipt(verified):
+    from experiments.late_timeout import exercise
+
+    state = "completed" if verified else "unknown"
+    assert exercise(verified) == {
+        "agent_http": 200, "status": state, "has_result": False, "fresh": not verified,
+        "lookup": 200 if verified else 409, "stored": state, "posts": 1,
+    }

@@ -95,7 +95,7 @@ def test_finish_unknown_holds_capacity_and_completion_is_terminal(setup):
     denied("unresolved_action", reserve, ledger, "second")
     assert ledger.finish("ws", op, "completed")["status"] == "completed"
     assert ledger.finish("ws", op, "completed")["fresh"] is False
-    denied("invalid_transition", ledger.finish, "ws", op, "unknown")
+    assert ledger.finish("ws", op, "unknown")["status"] == "completed"
     second = reserve(ledger, "second")
     ledger.finish("ws", second["operation_id"], "completed")
     reserve(ledger, "third")
