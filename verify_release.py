@@ -60,6 +60,7 @@ def main():
             FB_TOOLS=json.dumps({name: {"url": "https://tools.example.invalid/" + name, "effect": effect,
                                        "version": "v1", "token": secrets.token_hex(32)} for name, effect in (
                 ("tickets.update", "write"), ("records.read", "private_read"), ("email.send", "external"))}),
+            FB_REFUND_AGENTS=json.dumps({"finance": secrets.token_hex(32)}),
             FB_AGENTS=json.dumps({"support": agent}), FB_DAILY_LIMIT_CENTS="10000", DATA_DIR=root/"gateway")))
         with httpx.Client(trust_env=False) as client:
             for identity, name, arguments in [
@@ -75,7 +76,7 @@ def main():
                                            json=dict(scope, request_id="lost_receipt"))
                     assert response.raise_for_status().json()["status"] == "unknown"
             client.post(gateway + "/v1/grants", headers={"Authorization": "Bearer " + issuer}, json={
-                "grant_id": "release_grant", "agent": "support", "charge": "ch_release", "limit_cents": 1000,
+                "grant_id": "release_grant", "agent": "finance", "charge": "ch_release", "limit_cents": 1000,
                 "expires_at": int(time.time())+300}).raise_for_status()
         env = dict(os.environ, TEST_INBOX=inbox, TEST_OPERATOR=operator,
                    SITE_URL=site, GATEWAY_URL=gateway, FIREBREAK_URL=site)

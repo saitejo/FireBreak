@@ -1,26 +1,24 @@
 # Isolated Firebreak deployment
 
-This image runs the new website or the refund gateway. It does not change the existing Dockerfile or deployment configuration. Build from the Project directory.
-
-```sh
-docker build -f deploy/Dockerfile -t firebreak-gateway:local .
-```
-
-The image defaults to website mode and runs as UID/GID 10001. Mount a dedicated persistent volume at `/data` for each deployment. Provision the volume with ownership 10001:10001 and mode 0700 before starting the container. The application writes SQLite files there. A mounted volume can override the image directory permissions.
+Build from Project using `docker build -f deploy/Dockerfile -t firebreak-gateway:local .`. The image defaults to site mode and runs as UID/GID 10001 with one worker. Provide a separate persistent volume at `/data` for each installation, owned by 10001:10001 with mode 0700. Mounted volumes can override image permissions.
 
 ## Website
 
-Set `FB_MODE=site` and inject a unique random `FB_INBOX_TOKEN` through your platform secret manager. The token is required for readiness and protects the sales inbox at `/console`. Do not configure gateway or Stripe credentials on the website. The public form submits applications to the local inbox.
+Set `FB_MODE=site` and inject a unique random `FB_INBOX_TOKEN` through your secret manager. The token protects the sales inbox at `/console` and is required for readiness. The public form stores applications in the local inbox. Do not configure gateway or Stripe credentials on the site. Define retention and delete expired applications and backups. The console lists the newest 100 entries.
 
-## Gateway
+## Tools-only gateway
 
-Use a separate deployment and volume. Set `FB_MODE=gateway`, `FB_WORKSPACE`, `FB_DAILY_LIMIT_CENTS`, `FB_ISSUER_TOKEN`, `FB_OPERATOR_TOKEN`, `FB_STRIPE_KEY` and `FB_AGENTS`. The last is a JSON object mapping agent IDs to distinct bearer credentials. Use distinct random ASCII tokens of at least 32 characters. Keep issuer, agent and operator credentials with their respective trusted clients.
+Set `FB_MODE=gateway`, `FB_WORKSPACE`, `FB_ISSUER_TOKEN`, `FB_OPERATOR_TOKEN`, `FB_AGENTS` and `FB_TOOLS`. Agents is a JSON mapping of agent IDs to distinct bearer tokens. Tools maps tool names to `url`, `token`, `effect` and `version`. Use unique random ASCII secrets of 32–256 characters for each role, agent and handler. Tool URLs must be fixed HTTPS destinations on port 443. Effects are `read`, `private_read`, `write` and `external`. See [tool integration](../docs/TOOLS.md) for examples and the handler protocol.
 
-Use a Stripe test key for preflight. Live keys require the explicit `FB_ALLOW_LIVE=yes` opt-in. Live payments are disabled by default. Never place credentials in the image, source tree, build arguments or public website environment. Do not configure the inbox token on the gateway.
+The trusted backend owns the issuer token and independently approves exact arguments. Each agent has only its scoped token. The operator token belongs to authorized reviewers. Handler tokens stay in the gateway and the corresponding customer service. Restrict network egress to approved handler endpoints and prevent agents from reaching the underlying providers directly. Protect the operator console at a trusted ingress.
+
+## Hybrid gateway
+
+Add `FB_REFUND_AGENTS`, `FB_STRIPE_KEY` and `FB_DAILY_LIMIT_CENTS` to the tools configuration to enable the specialized refund adapter. Optional `FB_BURST_CENTS` and `FB_UNRESOLVED_LIMIT_CENTS` default to the daily limit. Burst must be positive and no greater than the daily limit. Use restricted Stripe credentials for charge reads, refund creation and refund reads. A live key requires `FB_ALLOW_LIVE=yes`; use test mode for preflight. In hybrid mode use a separate JSON identity map in `FB_REFUND_AGENTS`, with distinct names and credentials from `FB_AGENTS`. A refund-only gateway uses `FB_AGENTS` and omits both `FB_TOOLS` and `FB_REFUND_AGENTS`. Never mix test and live keys in one database. Never change the workspace ID to reset limits.
 
 ## Run and verify
 
-Supply environment variables using a protected platform secret configuration. For a local test, an environment file outside the repository can be passed using `--env-file`. Bind only to loopback during local testing.
+Supply secrets through protected platform configuration. For local testing, use a protected environment file outside the repository and bind only to loopback.
 
 ```sh
 docker run --rm --name firebreak-test -p 127.0.0.1:8000:8000 \
@@ -30,22 +28,25 @@ docker run --rm --name firebreak-test -p 127.0.0.1:8000:8000 \
 curl --fail http://127.0.0.1:8000/ready
 ```
 
-Use a different volume and protected environment file for the gateway. Configure TLS at the ingress and restrict gateway access to trusted clients. The container uses one worker and disables proxy-header trust. Configure any required client IP handling at the trusted ingress. Do not scale this SQLite deployment across replicas.
+Configure TLS at ingress. The container disables proxy-header trust. Apply request size and rate limits at the edge, prevent API caching and use trusted proxy handling if needed. Keep each deployment on one SQLite volume and one worker. Do not scale this installation across replicas.
 
-Before enabling traffic, verify readiness, load the website and guide, authenticate to the appropriate console, and test a pilot application or a bounded refund using Stripe test mode. Verify rejection of an over-limit request, idempotent retries, audit events and reconciliation behavior. Check volume permissions, backups and restore procedures.
+`/health` indicates liveness. `/ready` checks the applicable database and site assets and inbox configuration. It makes no provider request. Verify readiness, load `/guide` and authenticate at `/console`. For a tool gateway, issue a test grant, exercise the handler, verify replay and mismatched-argument rejection, and test a private read followed by an external action. Confirm the operator can approve the exact next call and that another private read invalidates the approval. Check a simulated lost receipt through the handler's GET lookup. For hybrid mode, test a bounded Stripe test refund, over-limit rejection and reconciliation.
 
-## Backup and rollback
+## Operator workflow
 
-Back up each volume independently using a consistent SQLite backup or stop the service before copying the database. Protect backups as sensitive data and test restoration. Record the deployed image digest and configuration version before an upgrade. Roll back to the previous image with its compatible configuration and volume. Verify database compatibility before restarting. If a restore is necessary, stop traffic and reconcile any Stripe activity since the backup before reopening the gateway. Never replay uncertain refunds automatically.
+The console shows registered tools, grants, unresolved operations and audit events. Review the original arguments from the trusted issuer before approving an external call. Check the run, generation, used-call count, version and destination. Approvals are short-lived and cover one call. Revoke a grant to prevent future reservations. **Stop run** permanently closes admissions for all general tool grants in the run, including future grants. Work already admitted can complete. Refund grants remain separate.
 
-Docker execution and image build must be verified on a host with Docker available.
+For a pending or unknown action, check the original handler using the operation ID. Enter the original arguments in **Verify handler receipt**. The gateway checks the binding and queries the handler with GET. Only a matching completed receipt resolves the operation. This does not resend the action or restore a call. If lookup fails, investigate provider records and leave the operation unresolved. Do not retry with a new request ID. Refund reconciliation uses a verified Stripe refund ID.
 
-## Capacity and operations
+## Backup and risk controls
 
-Set `FB_BURST_CENTS` and `FB_UNRESOLVED_LIMIT_CENTS` independently. Both default to the workspace daily limit. The burst capacity cannot exceed the daily limit. A new flow bucket starts full, including on first migration from a version without a bucket. Drain admissions before upgrading. A lower cap cannot undo outstanding reservations. Inspect the [sizing method](../docs/SIZING.md) and [accounting invariants](../docs/ARCHITECTURE.md).
+Back up each volume consistently using SQLite backup or stop the service before copying. Protect and test backups. Record the image digest and configuration version before upgrades. Check schema compatibility before rollback. Stop admissions before restoring and reconcile all provider activity since the backup before reopening. Never replay uncertain operations automatically.
 
-The gateway uses local SQLite and synchronous writes. Run a single installation per Stripe account and workspace. Never mix test and live keys on one database, and never change the workspace identifier to reset a limit. Restrict the Stripe key to necessary charge reads, refund creation and refund reads. Disable gateway ingress before changing account, secret or rate settings. Back up with the database offline or via SQLite backup, then verify balances and reconcile any post-backup activity against provider records before admitting new requests. Do not roll back across schema generations without a migration and a fresh reconciliation.
+Drain admissions before changing credentials, handler versions or limits. A new refund flow bucket starts full when first created. See [capacity sizing](../docs/SIZING.md) and [accounting](../docs/ACCOUNTING.md). A lower cap cannot undo prior reservations.
 
-The public form stores contact data in pilots.db until an inbox operator deletes it. Define and publicize a retention policy, monitor the inbox and purge expired records and backups. The console lists the newest 100 entries. Application follow-up, contracting and invoicing are manual. Set ingress rate and size limits, prevent caching of API responses, protect the operator route and forward only trusted client IPs. A shared proxy address can cause unrelated applicants to share the in-process rate limit. Use a trusted edge and configure the ASGI server's explicit trusted-proxy allowlist if needed.
+Monitor 503 responses, denials, unresolved counts and age, disk capacity and clock skew. Centralized monitoring and alert delivery are external responsibilities. The gateway relies on correct effect classification, trusted issuance, secure handlers and network isolation. It cannot observe bypasses, undo dispatched actions or guarantee provider-side idempotency. Protect ledger files and backups as sensitive data.
 
-An HTTP 200 at /health indicates liveness only. /ready checks the applicable database, and in site mode requires an inbox token and frontend artifact. It makes no request to Stripe. Alert on sustained 503 responses, rejected admissions, unresolved count, the oldest unresolved age, storage capacity and clock skew. The console and API show current records. Centralized monitoring and automatic alert delivery are external deployment responsibilities.
+
+### Upgrading to separate identities
+
+Before switching an existing hybrid installation to A12, stop admission and inventory grants and unresolved operations in both ledgers. Keep historic finance identities in the refund mapping if receipts still depend on them. Rotate credentials and use fresh, separate tool identities. Retire old grants before resuming. Never distribute both agent credentials into one untrusted context. A refund does not participate in general run stops or reviews. Downgrading to a binary that ignores identity separation or stop records could reopen authority.

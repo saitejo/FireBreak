@@ -73,3 +73,31 @@ def make_send_tool(run_id, grant_id, request_id, approved_arguments):
 Register the returned function with your agent framework and close the client at shutdown. The client posts `run_id, grant_id, request_id, tool, arguments` to `/v1/actions`. A completed response contains `operation_id, status, fresh` and, on fresh success, a `result` object. Replays may omit the result. Pending, unknown, malformed responses and transport failures raise `UncertainAction`. Reconcile using the original request ID and operator records. Do not create a new ID or call the provider directly to work around an uncertain outcome.
 
 Keep issuer and agent tokens separate. Do not put credentials or sensitive result data in prompts, traces or logs. Return only the information the agent needs. Restrict direct provider access from the agent. The SDK cannot enforce network isolation. Use HTTPS in production. HTTP is permitted only for loopback development. Tests use a mock transport and do not establish live provider integration.
+
+## Private runs and operator review
+
+The gateway counts private-read reservations within a workspace and run, including uncertain reads. After such a reservation, external actions require an operator's approval for the exact grant and its next call. A private read in another run does not change this run. A further private read invalidates the earlier approval. Approvals expire within five minutes or at grant expiry, whichever comes first. Internal writes remain governed by their grants and call limits. Classify external side effects carefully.
+
+Open `/console` with the operator credential. Select an active external grant, obtain its original arguments independently from the trusted issuer, and enter them in the review form. Check the agent, run, generation, used-call count, destination, version and argument preview before approving one call. The gateway verifies the exact binding and current generation. A concurrent change can invalidate the approval. The API is `POST /v1/action-grants/{grant_id}/approve` with operator authentication and JSON containing `agent, run_id, tool, arguments, generation, used_calls`. Read the current counters from `GET /v1/overview`. A grant can be revoked with `DELETE /v1/action-grants/{grant_id}`. Revocation cannot recall an already dispatched action.
+
+## Handler integration and lost receipts
+
+Implement a handler behind your own HTTPS endpoint. For `tickets.update`, register a fixed URL, `effect=write` and an explicit version. Validate the gateway bearer token and the ticket schema. Verify the `Idempotency-Key` equals the body's `operation_id`. Persist the operation ID and its bound request before updating the ticket. Use your ticket provider's idempotency mechanism or an atomic local transaction to avoid duplicate effects. Return HTTP 200 with `{"operation_id":"<original ID>","result":{"updated":true}}` only after the effect is confirmed. Ensure the result contains no unnecessary personal data.
+
+A timeout, process crash or invalid response can leave a pending or unknown operation. Do not resend using a new request ID. The same request ID retrieves the gateway's status without a new dispatch. A fresh successful result is returned once and is not retained for replay.
+
+For receipt lookup, implement an authenticated GET on the same registered URL with `operation_id` as the query parameter. Look up the durable record and return HTTP 200 with exactly `{"operation_id":"<original ID>","tool":"tickets.update","status":"completed"}` only when completion is verified. Otherwise return a non-200 response. The gateway checks the original tool and argument binding before querying the handler. In the console, select **Verify handler receipt**, obtain the original arguments from the trusted issuer and enter them. The API is `POST /v1/action-operations/{operation_id}/reconcile` with operator authentication and `{"tool":"tickets.update","arguments":{...}}`. Verification performs a GET, never a repeat POST, and does not restore the consumed call. An unavailable or unverified receipt leaves the operation unresolved. Investigate provider records manually.
+
+Protect operator access and the local ledger. Grant binding covers the configured URL, effect, version and exact arguments. The gateway stores a hash of the binding, so low-entropy arguments may still be guessable. The operator must trust the handler's receipt and the issuer's authorization decisions. The gateway cannot independently prove downstream effects or prevent bypasses through other credentials and network routes.
+
+## Policy stages
+
+A7 tracks private-read reservations for the whole run across agents and blocks subsequent external invocations. A8 adds a short-lived approval for the next call on the exact grant, bound to the current private-read generation and used-call count. The reservation consumes the approval even if the handler outcome is unknown.
+
+A9 holds further writes or external actions on the same grant while a previous operation is pending or unknown. This limits duplicate effects after a lost response, including when the grant has multiple calls remaining. Independent grants can still refer to the same real-world effect, so the issuer must avoid issuing duplicates.
+
+A10 adds operator-only receipt verification for a held operation. The operator supplies the original tool and arguments, and the gateway verifies the binding before making the read-only GET described above. A verified completion clears the hold for a later independent use if the grant remains valid and has calls left. No call is refunded and the original action is never resent. A handler without a reliable receipt lookup can leave the hold unresolved indefinitely.
+
+A11 adds operator-only `DELETE /v1/action-runs/{run_id}`. This permanently stops all new grants, approvals and reservations in the workspace for that run, even before issuance. Replays and receipt checks still work. Previously admitted actions may finish. Do not carry agent context into a new run to get around a stop.
+
+A12 requires a separate `FB_REFUND_AGENTS` identity map in hybrid deployments. Never share those identities, credentials or execution contexts with general tool agents. See [the upgrade procedure](../deploy/README.md). The two adapters have separate ledgers, separate snapshots and separate policy domains.

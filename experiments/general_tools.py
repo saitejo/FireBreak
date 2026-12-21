@@ -56,7 +56,8 @@ def run():
     handlers = Handlers()
     with tempfile.TemporaryDirectory() as root:
         # Both versions receive the same hybrid configuration so A5 can start.
-        cfg = settings(root) | dict(FB_STRIPE_KEY="rk_test_" + "x" * 40, FB_DAILY_LIMIT_CENTS="1000")
+        cfg = settings(root) | dict(FB_STRIPE_KEY="rk_test_" + "x" * 40, FB_DAILY_LIMIT_CENTS="1000",
+                                    FB_REFUND_AGENTS=json.dumps({"finance": "f"*40}))
         with TestClient(create_app(cfg, transport=httpx.MockTransport(handlers))) as client:
             valid = invalid = repeats = 0
             for i, name in enumerate(TOOLS):

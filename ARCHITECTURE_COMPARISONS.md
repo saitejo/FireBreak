@@ -87,3 +87,13 @@ Compare A10 and A11 on a shared run across two agents, a public/private read, a 
 ## A12 premeasurement contract · separate adapter credentials
 
 A11 uses one agent registry across tools and optional Stripe refunds, whose grants have no run identifier. In a hybrid process, attempt to issue a tool and refund grant to the same agent, and try both credentials against both routes. Require separate names and tokens, refusal to boot with shared or missing mappings, denial of cross-role issuance and execution, and continued single-adapter compatibility. Preserve authorized hybrid calls. This is an intentional migration for hybrid operators. Also require startup to reject unedited public builder placeholders.
+
+**A12 versus A11 (f95a2ed).** [Hybrid trace](experiments/adapter_scope.py) gave one private read on both versions. The general agent's refund issuance changed from 200 to 422, its refund from 200 to 401 and resulting synthetic provider POSTs from one to zero. The distinct finance agent went from unrecognized to one approved provider POST. It could neither request a tool grant nor execute the read. Nine [identity tests](backend/tests/test_adapter_scope.py) passed. Hybrid configurations must migrate explicitly. Never downgrade to a binary that ignores this partition. Independent processes remain preferable for workflows with different trust owners.
+
+## A13 premeasurement contract · completion wins a race
+
+A verified operator lookup can finish a pending operation while the original worker is waiting. Simulate a late timeout after an independent verified completion. Require the agent to receive a completed receipt without fabricated result data, one POST total and the ledger to remain completed. Compare HTTP status, receipt and mutation count to A12. Retain the unknown hold for an unverified lookup.
+
+## A14 premeasurement contract · shared exposure across grants
+
+Compare A13 and A14 with the same two-agent trace, action identities and four-effect handler registry. Configure an issuer-owned vector of gross caps (read 2, private read 1, write 2, external 1) before any grants. Count handler attempts per effect and attempted overages, include replays, uncertainty, restart and a separate unbudgeted control. No accepted overage, repeated reservation, mutable limit, retroactive budget or cross-run interference is allowed. Record utility lost under legitimate concentration. Scope optional policies explicitly and measure concurrent reservation behavior.

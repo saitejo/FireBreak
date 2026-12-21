@@ -60,9 +60,17 @@ class Pilot(Payload):
 
 
 def _tokens(values):
-    if (any(not isinstance(t, str) or not re.fullmatch(r"[!-~]{32,256}", t) for t in values)
+    if (any(not isinstance(t, str) or t.startswith("REPLACE_WITH_") or not re.fullmatch(r"[!-~]{32,256}", t) for t in values)
             or len(set(values)) != len(values)):
         raise RuntimeError("Use distinct, random credentials of at least 32 ASCII characters")
+
+
+def _agent_map(raw):
+    mapping = json.loads(raw, object_pairs_hook=unique)
+    if (not isinstance(mapping, dict) or not 1 <= len(mapping) <= 100
+            or not all(re.fullmatch(ID_PATTERN, name) for name in mapping)):
+        raise RuntimeError("Configure a nonempty agent credential mapping")
+    return mapping
 
 
 def _authorize(request: Request, tokens):
@@ -86,12 +94,18 @@ def create_app(env=None, *, transport=None):
     tools = {}
     daily = unresolved_limit = burst_limit = 0
     if mode == "gateway":
-        agents = json.loads(env.get("FB_AGENTS", "{}"), object_pairs_hook=unique)
-        if (not isinstance(agents, dict) or not agents or len(agents) > 100
-                or not all(re.fullmatch(ID_PATTERN, name) for name in agents)
-                or not re.fullmatch(ID_PATTERN, workspace)):
-            raise RuntimeError("Configure FB_WORKSPACE and FB_AGENTS")
+        agents = _agent_map(env.get("FB_AGENTS", "{}"))
+        if not re.fullmatch(ID_PATTERN, workspace):
+            raise RuntimeError("Configure FB_WORKSPACE")
         tools = registry(env.get("FB_TOOLS", "{}"))
+        if key and tools:
+            refund_agents = _agent_map(env.get("FB_REFUND_AGENTS", "{}"))
+            if set(agents) & set(refund_agents):
+                raise RuntimeError("Hybrid agent identities must be distinct")
+        elif env.get("FB_REFUND_AGENTS"):
+            raise RuntimeError("FB_REFUND_AGENTS is only valid in hybrid mode")
+        else:
+            refund_agents = agents if key else {}
         if not key and not tools:
             raise RuntimeError("Configure FB_TOOLS or the Stripe adapter")
         if key:
@@ -108,11 +122,14 @@ def create_app(env=None, *, transport=None):
                 raise RuntimeError("Configure a Stripe key")
             if "_live_" in key and env.get("FB_ALLOW_LIVE") != "yes":
                 raise RuntimeError("Live payments are disabled")
-        _tokens([operator, issuer, *agents.values(), *(t.token for t in tools.values())])
-        if key in [issuer, operator, *agents.values(), *(t.token for t in tools.values())] or inbox_key:
+        credentials = [operator, issuer, *agents.values(), *(t.token for t in tools.values())]
+        if key and tools:
+            credentials.extend(refund_agents.values())
+        _tokens(credentials)
+        if key in credentials or inbox_key:
             raise RuntimeError("Keep website and gateway credentials separate")
     elif mode == "site":
-        if key or operator or issuer or env.get("FB_AGENTS") or env.get("FB_TOOLS"):
+        if key or operator or issuer or env.get("FB_AGENTS") or env.get("FB_REFUND_AGENTS") or env.get("FB_TOOLS"):
             raise RuntimeError("Never configure gateway credentials on the public site")
         if inbox_key:
             _tokens([inbox_key])
@@ -331,10 +348,13 @@ def create_app(env=None, *, transport=None):
     if not key:
         return app
 
+    def refund_worker(request: Request):
+        return _authorize(request, refund_agents)
+
     @app.post("/v1/grants", dependencies=[Depends(trusted)])
     def issue(body: Grant):
         now = int(time.time())
-        if body.agent not in agents or not now < body.expires_at <= now + 86400:
+        if body.agent not in refund_agents or not now < body.expires_at <= now + 86400:
             raise HTTPException(422, "unknown_agent_or_invalid_expiry")
         return app.state.ledger.issue(workspace, **body.model_dump())
 
@@ -343,7 +363,7 @@ def create_app(env=None, *, transport=None):
         return app.state.ledger.revoke(workspace, grant_id)
 
     @app.post("/v1/refunds")
-    def refund(body: Refund, agent: Annotated[str, Depends(worker)]):
+    def refund(body: Refund, agent: Annotated[str, Depends(refund_worker)]):
         ledger = app.state.ledger
         op = ledger.reserve(workspace, agent, daily_limit_cents=daily, **body.model_dump())
         if op["fresh"]:
