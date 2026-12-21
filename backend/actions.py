@@ -67,6 +67,11 @@ class ActionLedger:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             try:
+                columns = {r["name"] for r in db.execute("PRAGMA table_info(action_operations)")}
+                if "effect" not in columns:
+                    # Earlier versions didn't record effects. Treat previous calls as potentially private.
+                    db.execute("ALTER TABLE action_operations ADD COLUMN effect TEXT NOT NULL DEFAULT 'legacy'")
+                db.execute("CREATE INDEX IF NOT EXISTS action_run_effects ON action_operations(workspace,run_id,effect)")
                 mismatch = db.execute("""
                     SELECT 1 FROM action_grants g
                     LEFT JOIN action_operations o ON o.workspace=g.workspace AND o.grant_id=g.grant_id
@@ -78,6 +83,7 @@ class ActionLedger:
                     SELECT 1 FROM action_operations o
                     LEFT JOIN action_grants g ON o.workspace=g.workspace AND o.grant_id=g.grant_id
                     WHERE g.grant_id IS NULL OR o.agent != g.agent OR o.run_id != g.run_id
+                    OR o.effect NOT IN ('read','private_read','external','write','legacy')
                     LIMIT 1
                 """).fetchone()
                 if mismatch or orphan:
@@ -162,7 +168,14 @@ class ActionLedger:
     def _receipt(row, fresh):
         return {"operation_id": row["operation_id"], "status": row["status"], "fresh": fresh}
 
-    def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding):
+    @staticmethod
+    def _generation(db, workspace, run_id):
+        return db.execute("""SELECT count(*) FROM action_operations
+                             WHERE workspace=? AND run_id=? AND effect IN ('private_read','legacy')""",
+                          (workspace, run_id)).fetchone()[0]
+
+    def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding, *, effect="external"):
+
         with self._transaction(workspace, "reserve") as db:
             for value in (agent, run_id, grant_id, request_id):
                 _id(value)
@@ -192,10 +205,14 @@ class ActionLedger:
                 raise Denied("grant_expired")
             if grant["used_calls"] >= grant["max_calls"]:
                 raise Denied("call_limit")
+            if effect not in ("read", "private_read", "external", "write"):
+                raise Denied("invalid_input")
+            if effect == "external" and self._generation(db, workspace, run_id):
+                raise Denied("private_run")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now),
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect) VALUES(?,?,?,?,?,?,?,?,?)",
+                (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect),
             )
             db.execute(
                 "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",

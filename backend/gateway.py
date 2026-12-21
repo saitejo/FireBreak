@@ -294,7 +294,7 @@ def create_app(env=None, *, transport=None):
             if handler is None:
                 raise HTTPException(403, "unregistered_tool")
             ledger = app.state.actions
-            receipt = ledger.reserve(workspace, agent, binding=handler.binding(body.arguments),
+            receipt = ledger.reserve(workspace, agent, binding=handler.binding(body.arguments), effect=handler.effect,
                                      **body.model_dump(exclude={"arguments"}))
             if not receipt["fresh"]:
                 return receipt
