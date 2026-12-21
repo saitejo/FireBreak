@@ -276,11 +276,9 @@ def create_app(env=None, *, transport=None):
 
     @app.get("/v1/overview", dependencies=[Depends(reviewer)])
     def overview():
-        ledger = app.state.ledger
-        return {"workspace": workspace, "daily_limit_cents": daily, "used_cents": ledger.daily_spent(workspace),
-                "burst_cents": burst_limit, "outstanding_cents": ledger.outstanding(workspace), "unresolved_limit_cents": unresolved_limit,
-                "grants": ledger.grants(workspace), "events": ledger.events(workspace),
-                "unresolved": ledger.unresolved(workspace), "live": app.state.stripe.live}
+        return {**app.state.ledger.overview(workspace), "workspace": workspace,
+                "daily_limit_cents": daily, "burst_cents": burst_limit,
+                "unresolved_limit_cents": unresolved_limit, "live": app.state.stripe.live}
 
     @app.get("/v1/operations/{operation_id}", dependencies=[Depends(reviewer)])
     def operation(operation_id: Identifier):

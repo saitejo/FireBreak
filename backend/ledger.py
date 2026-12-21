@@ -316,14 +316,6 @@ class Ledger:
                 "SELECT * FROM refund_operations WHERE workspace=? AND operation_id=?", (workspace, operation_id)
             ).fetchone())
 
-    def events(self, workspace, limit=100):
-        _identifier(workspace)
-        _positive(limit)
-        with self._connection() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT * FROM refund_events WHERE workspace=? ORDER BY seq DESC LIMIT ?", (workspace, limit)
-            )]
-
     def operation(self, workspace, operation_id):
         with self._transaction(workspace, "read") as db:
             _identifier(operation_id)
@@ -335,32 +327,69 @@ class Ledger:
                 raise Denied("operation_not_found")
             return dict(row)
 
-    def unresolved(self, workspace):
+    def overview(self, workspace):
+        """One read transaction so the operator never sees balances from different commits."""
         _identifier(workspace)
         with self._connection() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT * FROM refund_operations WHERE workspace=? AND status IN ('pending','unknown') ORDER BY created_at DESC, rowid DESC",
-                (workspace,),
-            )]
+            db.execute("BEGIN")
+            now = int(time.time())
+            return {
+                "as_of": now,
+                "used_cents": self._daily(db, workspace, now),
+                "outstanding_cents": self._outstanding(db, workspace),
+                "grants": self._grants(db, workspace),
+                "events": self._events(db, workspace, 100),
+                "unresolved": self._unresolved(db, workspace),
+            }
+
+    @staticmethod
+    def _events(db, workspace, limit):
+        return [dict(row) for row in db.execute(
+            "SELECT * FROM refund_events WHERE workspace=? ORDER BY seq DESC LIMIT ?", (workspace, limit)
+        )]
+
+    @staticmethod
+    def _unresolved(db, workspace):
+        return [dict(row) for row in db.execute(
+            "SELECT * FROM refund_operations WHERE workspace=? AND status IN ('pending','unknown') ORDER BY created_at DESC, rowid DESC",
+            (workspace,),
+        )]
+
+    @staticmethod
+    def _grants(db, workspace):
+        return [dict(row) for row in db.execute(
+            """SELECT g.*, COALESCE(s.cents,0) AS spent_cents FROM refund_grants g
+               LEFT JOIN refund_grant_spend s ON g.workspace=s.workspace AND g.grant_id=s.grant_id
+               WHERE g.workspace=? ORDER BY g.created_at DESC, g.rowid DESC""", (workspace,)
+        )]
+
+    @staticmethod
+    def _daily(db, workspace, now):
+        row = db.execute("SELECT cents FROM refund_day_spend WHERE workspace=? AND day=?",
+                         (workspace, now // 86400)).fetchone()
+        return row[0] if row else 0
+
+    @staticmethod
+    def _outstanding(db, workspace):
+        row = db.execute("SELECT cents FROM refund_outstanding WHERE workspace=?", (workspace,)).fetchone()
+        return row[0] if row else 0
+
+    def events(self, workspace, limit=100):
+        with self._connection() as db:
+            return self._events(db, _identifier(workspace), _positive(limit))
+
+    def unresolved(self, workspace):
+        with self._connection() as db:
+            return self._unresolved(db, _identifier(workspace))
 
     def grants(self, workspace):
-        _identifier(workspace)
         with self._connection() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT g.*, COALESCE(s.cents,0) AS spent_cents FROM refund_grants g LEFT JOIN refund_grant_spend s ON g.workspace=s.workspace AND g.grant_id=s.grant_id WHERE g.workspace=? ORDER BY g.created_at DESC, g.rowid DESC", (workspace,)
-            )]
+            return self._grants(db, _identifier(workspace))
 
     def daily_spent(self, workspace):
-        _identifier(workspace)
         with self._connection() as db:
-            row = db.execute(
-                "SELECT cents FROM refund_day_spend WHERE workspace=? AND day=?",
-                (workspace, int(time.time()) // 86400),
-            ).fetchone()
-            return row[0] if row else 0
+            return self._daily(db, _identifier(workspace), int(time.time()))
 
     def outstanding(self, workspace):
-        _identifier(workspace)
         with self._connection() as db:
-            row = db.execute("SELECT cents FROM refund_outstanding WHERE workspace=?", (workspace,)).fetchone()
-            return row[0] if row else 0
+            return self._outstanding(db, _identifier(workspace))
