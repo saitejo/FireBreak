@@ -77,6 +77,7 @@ function renderInbox(rows) {
 function renderGateway(data) {
   byId('workspace-name').textContent = data.workspace;
   byId('environment').textContent = data.live ? 'LIVE STRIPE' : 'TEST STRIPE';
+  byId('limits').textContent = 'Unresolved ' + money(data.outstanding_cents) + ' of ' + money(data.unresolved_limit_cents) + ' · Burst capacity ' + money(data.burst_cents);
   byId('spent').textContent = money(data.used_cents);
   byId('daily').textContent = money(data.daily_limit_cents);
   byId('unresolved-count').textContent = data.unresolved.length;
@@ -126,7 +127,7 @@ function disconnect() {
   byId('workspace').hidden = true;
   byId('session').hidden = true;
   byId('connect-form').hidden = false;
-  for (const id of ['applications', 'grants', 'unresolved', 'events', 'workspace-name', 'spent', 'daily', 'unresolved-count', 'environment']) byId(id).replaceChildren();
+  for (const id of ['applications', 'grants', 'unresolved', 'events', 'workspace-name', 'spent', 'daily', 'unresolved-count', 'environment', 'limits']) byId(id).replaceChildren();
   notice('Disconnected.');
 }
 byId('connect-form').addEventListener('submit', async event => {

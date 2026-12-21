@@ -1,0 +1,5 @@
+train/test 1280 640 test positives 163
+weights [-2.5369, 0.4599, 1.2059, 0.4541, 0.9775, 0.6279]
+heuristic {'precision': 0.5859, 'recall': 0.4601, 'AP': 0.6084, 'Brier': 0.1516}
+learned {'precision': 0.6484, 'recall': 0.5092, 'AP': 0.6322, 'Brier': 0.1532}
+paired 95% day bootstrap delta {'precision': (0.0, 0.1094), 'recall': (0.0, 0.085), 'AP': (-0.0067, 0.0521), 'Brier': (-0.0039, 0.0081)}

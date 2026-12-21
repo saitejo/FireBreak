@@ -15,6 +15,7 @@
 <section id="gateway" hidden>
 <div class="section-title"><div><div class="eyebrow">GATEWAY / WORKSPACE</div><h2 id="workspace-name"></h2></div><span id="environment" class="badge"></span></div>
 <div class="metrics"><div><span>Daily reserved / submitted</span><strong id="spent"></strong></div><div><span>Daily limit</span><strong id="daily"></strong></div><div><span>Unresolved operations</span><strong id="unresolved-count"></strong></div></div>
+<p class="muted" id="limits"></p>
 <section><div class="section-title"><div><div class="eyebrow">AUTHORITY</div><h2>Refund grants</h2></div></div><div class="table-wrap"><table><thead><tr><th>Grant / charge</th><th>Agent</th><th>Spend / limit</th><th>Expires</th><th>State</th><th>Action</th></tr></thead><tbody id="grants"></tbody></table></div></section>
 <section><div class="section-title"><div><div class="eyebrow">RECONCILIATION</div><h2>Unresolved operations</h2></div></div><p class="muted">Verify the provider refund before reconciling an operation. Reserved amounts remain counted until resolved.</p><div id="unresolved" class="cards"></div></section>
 <section><div class="section-title"><div><div class="eyebrow">EVIDENCE</div><h2>Audit events</h2></div></div><p class="muted">Most recent 100 events.</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Grant / agent</th><th>Operation</th><th>Reason</th></tr></thead><tbody id="events"></tbody></table></div></section>

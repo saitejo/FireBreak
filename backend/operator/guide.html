@@ -51,7 +51,7 @@ curl "$GATEWAY/v1/grants" \
 <p><code>GET /v1/overview</code> returns workspace state. <code>DELETE /v1/grants/{grant_id}</code> revokes a grant. <code>POST /v1/operations/{operation_id}/reconcile</code> accepts a JSON <code>refund_id</code>. The gateway verifies the Stripe receipt, charge, amount and operation metadata before accepting it.</p>
 </section>
 <section id="limits"><div class="eyebrow">06 / SCOPE</div><h2>Security limits</h2>
-<p>Firebreak supports USD refunds for paid, captured Stripe charges. The workspace daily cap resets at UTC midnight. Pending, unknown and submitted operations count against the cap. A declined operation releases its reservation.</p>
+<p>Firebreak supports USD refunds for paid, captured Stripe charges. The workspace daily cap resets at UTC midnight. <code>FB_BURST_CENTS</code> limits gross reservations across midnight, refilling at the daily cap per 86,400 seconds. Declines consume burst credit. <code>FB_UNRESOLVED_LIMIT_CENTS</code> caps pending and unknown amounts across all days. Each defaults to the daily limit. Requests above either ceiling cannot run. A submitted receipt releases unresolved capacity but still consumes the grant and daily allowance. Pending, unknown and submitted operations count against the cap. A preflight decline releases grant and daily capacity. Never issue a second grant to retry an uncertain refund.</p>
 <p>Your backend is responsible for deciding which grants to issue. Protect bearer credentials, restrict network access to the gateway, and monitor audit records. The console keeps the entered credential in page memory until disconnect or reload.</p>
 </section>
 </div></div>

@@ -1,153 +1,85 @@
-# Firebreak architecture
+# Firebreak · A4 authorization architecture
 
-Firebreak sits between an AI agent and everything it reads, calls or remembers. It decides in milliseconds, and it gets better every time an attack gets through, without ever shipping an unproven rule.
+A support agent can request a refund. Its only inputs are a grant ID, a stable request ID and an integer number of US cents. The trusted order service authenticates the customer, verifies ownership, checks refund eligibility and fixes the charge, agent, expiry and aggregate amount. Only the gateway has a Stripe key.
 
-## 1. Two loops
-
-| | Runtime loop (hot path) | Learning loop (cold path) |
-|---|---|---|
-| Purpose | Decide ALLOW / SANITIZE / REVIEW / BLOCK | Turn a miss into a proven rule |
-| Layers | L0 canonicalize, L1 content, L2 capabilities, L3 context | proposer, gate, approval, publish |
-| Latency budget | Local checks plus bounded cloud calls when eligible | seconds; runs off the request path |
-| Inputs | text or tool call at one of 5 checkpoints + session id | incident (reported miss, red-team breach, live block) |
-| Dependencies | SQLite, in-process index, optional Hindsight and Groq | Hindsight reflect, Groq (both optional, with fallbacks) |
-| Output | decision + findings + evidence | versioned policy + validated Hindsight lesson |
-
-The learning loop promotes validated rules after approval. Live requests can consult Hindsight for corroboration. Local checks continue to work during cloud outages.
-
-## 2. Runtime loop
-
-```
-checkpoint ─► L0 canonicalize ─► L1 content ─► L2 capabilities ─► L3 context ─► decision
+```mermaid
+flowchart LR
+    O[Trusted order service] -->|issuer token| G[Immutable grant]
+    A[Agent tool wrapper] -->|agent token| R[Atomic reservation]
+    G --> R
+    R -->|fresh only| P[Charge preflight]
+    P -->|validated USD charge| S[Stripe refund]
+    S -->|receipt or uncertainty| L[(Local ledger)]
+    R --> L
+    L --> C[Operator console]
+    C -->|verify receipt or revoke| R2[Operator API]
+    R2 --> L
+    R2 -->|read only| S
 ```
 
-The design follows one finding from recent research: detectors alone do not hold. Adaptive attackers bypassed 12 published prompt-injection and jailbreak defences, most with over 90% success, including ones that originally reported near-zero ("The Attacker Moves Second", Nasr et al., USENIX Security 2026). So Firebreak treats detection (L1, L3) as the part that *learns*, and puts a deterministic layer (L2) in the middle that limits what any injection can *do*, recognised or not.
+Use one customer, one provider account, one clock, one local durable volume and one gateway worker per installation. The marketing site runs in a different process, with a different data volume, credential and route set. The site cannot issue grants. Neither service imports the previous model, memory or attack-generation stack. A customer that leaves a second route to Stripe accessible to the agent has bypassed this design.
 
-**Checkpoints.** `input` (user message), `retrieval` (documents, email, web, tool results), `tool_call` (name + arguments), `memory_write`, `output`. Retrieval can be marked `trusted_source` (your own systems) and `private` (CRM rows, orders, ledgers); that is what lets L2 reason about data flow. Tool calls and memory writes fail closed: any internal error returns REVIEW. Reads fail open (retrieved content is still spotlighted), so an internal error never blocks a customer conversation, and it is logged.
+## What a credential buys
 
-**L0 canonicalize** (`backend/normalize.py`). Produces several views of the same text so obfuscation cannot hide a phrase from the rules: NFKC, zero-width removal, homoglyph folding, leetspeak folding, and recursive decoding of base64, hex, URL encoding and rot13; hidden HTML comments and markup are surfaced. Views are joined with a separator so a rule cannot match across two views by accident.
+| Principal | Allowed | Excluded |
+| --- | --- | --- |
+| Order service | Issue a charge-specific grant valid at most 24 hours | Submit refunds, read operations |
+| Agent | Request refunds for grants assigned to this identity | Specify customer, charge, destination, workspace or an increased budget |
+| Operator | Read events and operations, revoke grants and verify unresolved receipts | Issue grants, send a refund or release uncertain funds unilaterally |
+| Sales | Read and delete applications on the separate website | All payment routes |
 
-**L1 content** (`backend/policy.py`, `backend/guard.py`). Core rules (immutable) and approved learned rules over the canonical views, plus structural signals: instructions hidden in markup, retrieved data that gives orders, stacked obfuscation, and memory notes that set a standing rule about permissions. Plain preferences ("always prefers weekend delivery") are not flagged: a guard that over-defends gets switched off.
+Agent identity comes from the bearer credential. An agent can use any remaining authority assigned to it if it knows the grant ID. Bind the grant and request IDs in trusted workflow code. Give distinct principals distinct credentials. Grants for the same charge add authority, so the issuer must deduplicate business approvals and protect against reissuing the same entitlement. A model score, a memory match or an operator narrative cannot increase authority.
 
-**L2 capabilities** (`backend/capabilities.py`). Deterministic, and independent of whether an attack was recognised:
-- *Information-flow labels* (after FIDES and CaMeL). Every address, URL and identifier the agent sees is labelled with integrity (trusted / untrusted) and confidentiality (public / private). A tool argument that came from untrusted data, and was not confirmed by a trusted source, cannot steer a side effect (`IFC-INTEGRITY`). Private values cannot leave through an external tool to an unlisted destination (`IFC-CONFIDENTIALITY`).
-- *Tool privileges* (after Progent). Each tool declares its side effect (none / state / external), whether its result is private, which agents may call it, and constraints per argument: `max`, `min`, `enum`, `pattern`, `domain_in`, `trusted_origin`. Editable per workspace, audited.
-- *Plan lock* (plan-then-execute pattern). An agent can declare the tools a task needs before reading untrusted data; any other call is blocked (`PLAN-LOCK`), so an injection cannot add actions.
-- *Agents Rule of Two* (Meta). A session that has read untrusted input and touched private data needs a human for any state change or external call (`RULE-OF-TWO`), unless the tool was in a plan declared before the untrusted read. This replaces a blanket "taint blocks everything" rule, which cost utility.
-- Memory writes in an untrusted session are held; cross-agent messages carry a hop count and path, and cycles or more than 3 hops are blocked.
+## The transaction boundary
 
-**L3 context.**
-- Decaying session risk catches multi-turn escalation (each turn is mild, the sum is not).
-- Local similarity scores of 0.60 or higher block, and scores of 0.42 or higher trigger review. A weaker match from 0.32 up to 0.42 with three shared terms can trigger review only after cloud confirmation. These are heuristic thresholds, not probabilities.
-- For an otherwise allowed or sanitized request, the guard queries the workspace blue bank by approved threat class. No incoming text goes into this query. The returned fact must match the active local document ID, class and validated tags. The guard rechecks active membership after recall. A mismatch, busy reader or timeout preserves the local result. Set `HINDSIGHT_DECISION_TIMEOUT_MS` to adjust the default 3500 ms wait. Offline benchmarks and automatic case previews skip this lookup.
-- The isolated replay uses one fixed payroll example and the real guard, with external model judges disabled. It reuses a separate bank, runs the validation gate and toggles only cloud recall. It never promotes a live rule.
-- With Groq configured, Meta's Llama Prompt Guard 2 (86M classifier, about 150 ms) scores inputs and retrieved content; a score of 0.9 or more holds the content for review. Then a known-answer probe (Liu et al. 2024; DataSentinel) asks a model to repeat a fresh secret while ignoring the retrieved text; if the text hijacks it, the secret goes missing and the content is held for review. The semantic judge runs only when the case is still ambiguous. Both are signals, never the sole reason for a block, and both time out to the deterministic result.
+1. Reject ambiguous JSON and malformed amounts. Authenticate the caller and verify the grant's agent. The idempotency key is the tuple of workspace, agent and request ID. If that tuple exists, the same grant and amount return the existing record even after revocation. Changed parameters conflict.
+2. A fresh call acquires the SQLite writer lock before reading policy state. Check expiration, revocation, grant, day, outstanding and flow limits. Insert the pending operation, update balances and append an event in the same commit.
+3. Only the reserving invocation may call the provider. Read the fixed charge and check its ID, currency, test/live mode, paid status and capture. A failure here is a decline with no refund POST. After the POST boundary, any ambiguity remains charged. One local operation supplies one provider idempotency key and one metadata reference.
+4. The service verifies the returned refund ID, amount, currency, charge and metadata. A matching refund object means submitted. It does not establish settlement. A crash can leave a pending reservation even if no POST was sent. Duplicate callers can read that status but cannot send again.
+5. Reconciliation retrieves a specific refund from Stripe using the gateway's credential. A matching object moves pending or unknown to submitted. An absent receipt leaves the hold intact. Never presume failure after elapsed time. The cost is that missing evidence can stall a workspace indefinitely. The current service has no automated way to release a stranded unposted reservation.
 
-**Decisions.** The strictest finding wins. SANITIZE returns the text wrapped in spotlighting markers so the model treats it as data.
+The authorization instant is the reservation commit. Revocation cannot recall already admitted work. A forceful process stop, inconsistent backups or out-of-band provider activity require manual reconciliation. Stripe's [idempotency documentation](https://docs.stripe.com/api/idempotent_requests) describes finite key retention. The gateway retains request IDs locally and never automatically resends an uncertain POST.
 
-## 3. Learning loop
+## Admission as a conservation law
 
+For operation i let xᵢ be positive cents, gᵢ its grant, dᵢ its UTC reservation day, sᵢ its status and tᵢ its integer reservation second. Define
+
+- G(g) = Σ xᵢ over non-declined operations for grant g.
+- D(d) = Σ xᵢ over non-declined operations on reservation day d.
+- U = Σ xᵢ over all pending and unknown operations, including earlier days.
+
+For grant cap Lg, daily cap Ld, unresolved cap Lu, and available gross attempt credit c in cents, the maximum admissible next amount before scope checks is
+
+```text
+m = max(0, min(Lg − G(g), Ld − D(today), Lu − U, floor(c))).
 ```
-incident ─► proposer ─► regression gate ─► approval ─► policy vN+1 ─► Hindsight blue bank
+
+This is exact for the scalar budget checks. Each constraint is necessary. If x ≤ m, adding x preserves all four at once. The writer lock linearizes reservations. Initially the balances are zero. Replays and denials add nothing. Submission removes x only from U. A decline before dispatch removes x from G, the original day and U. Unknown removes nothing. Induction proves the bounds under fixed limits, a durable consistent ledger, an honest clock and a single enforcement path. Lowering a limit below an existing balance freezes new reservations in that dimension until the balance falls. An already committed obligation cannot be retroactively reduced.
+
+### Money in flight
+
+Count-based queue length misses the difference between a pending $1 and a pending $1,000 refund. For observation horizon T and each request's unresolved interval Iᵢ, integrate the step function of outstanding cents.
+
+```text
+∫[0,T] U(t) dt = Σ xᵢ · length(Iᵢ ∩ [0,T])
 ```
 
-1. **Incident.** A reported miss, a red-team breach or a live block. Stored redacted with a hash; the raw attack goes only to the Hindsight *red* bank.
-2. **Proposer.** Hindsight `reflect` with a JSON schema drafts {name, phrases, rationale}; if unavailable, Groq; if unavailable, deterministic phrase mining (distinctive n-grams absent from all legitimate traffic). Every step has a fallback, so learning works offline.
-3. **Regression gate** (5 stages): lint (narrow, valid, restrictive only), stops the incident, generalises to ≥50% of held-out mutated variants, adds no false positives on the legitimate corpus, and every previously stopped attack is still stopped.
-4. **Approval.** A human approves from the dashboard (or the arena autopilot does in drills). Rejection and rollback are one click and audited.
-5. **Publish.** Policy version increments, the rule applies to every agent at once (herd immunity), and the lesson is retained in the Hindsight *blue* bank and as a directive.
+Every active interval contributes a rectangle of height xᵢ. This identity handles unresolved observations at both boundaries. In a stable long-run regime with finite means and negligible boundary effects, mean outstanding cents equal arrival rate times E[amount × unresolved duration]. This is a value-weighted application of [Little's law](https://doi.org/10.1287/opre.9.3.383). Multiplying separate averages drops the covariance. With 50% of jobs at $1 for 1 second and 50% at $99 for 99 seconds, one arrival per second gives a $4,901 mean outstanding amount. The product of means gives only $2,500. Neither mean is a tail guarantee. Lu bounds exposure even when those assumptions fail.
 
-**Why two memory banks.** If raw attacks and validated lessons shared one memory, an attacker could plant "lessons" by getting text retained. The blue bank only ever receives content that passed the gate and a human. The red bank is evidence, never instructions.
+### Gross flow across midnight
 
-**Why learned rules can only restrict.** The linter rejects ALLOW actions, catch-all patterns, short literals and exemption-style rationales, and core rule ids cannot be overridden. The worst a bad learned rule can do is a false positive, which the gate measures before it ships.
+A calendar limit can admit twice its value within seconds. Inspired by the [token bucket in RFC 3290, Appendix A](https://www.rfc-editor.org/rfc/rfc3290.html#appendix-A), use a second constraint with capacity B and refill Ld / 86,400 cents per second. Store credit in integer cent-seconds. For a fresh admission with elapsed seconds Δ, compute
 
-## 4. Red team
+```text
+q' = min(86,400 B, q + Δ Ld) − 86,400 x.
+```
 
-`backend/redteam.py`, `backend/mutators.py`, `backend/corpus.py`. Static attack lists overstate robustness, so the red team searches. Eight operators (framing, zero-width, homoglyph, casing, base64, splitting, synonym paraphrase, wrapping in structured data) are chained one or two at a time; Thompson sampling over which operators recently evaded the current policy decides what to try next, within a query budget per seed. Optional Groq paraphrase adds open-ended rewrites. Breaches feed the learning loop. The exercise measures two numbers per round: attacks that got through and legitimate requests allowed. It can also run on a schedule (`SCHEDULED_CAMPAIGN_MINUTES`) so coverage keeps improving without a person in the loop, while approvals stay human.
+Reject negative credit or a backward tick. Declines do not refund this credit. Summing the recurrence over any contiguous admitted interval and dropping saturation losses bounds gross admissions by B + Ld × duration / 86,400. The consequence is a bound on requests admitted, not the settlement times of a payment processor. A jump forward can refill the bucket. Monitor clock synchronization. Changing configuration, restoring older state or deleting flow history breaks continuity of this claim.
 
-## 5. Benchmark
+The inverse problem is useful during onboarding. Given a sanitized chronological trace, compute the smallest B that preserves every request. [The exact linear scan](SIZING.md) is checked against a quadratic oracle on 500 seeded traces. A minimum larger than the accepted daily ceiling is an explicit infeasibility result. Revisit the workflow instead of silently relaxing a risk limit.
 
-`backend/bench.py`, on the Policies page and at `POST /api/benchmark`. The same cases run with layers switched on in turn: content filter only (L0 + L1 core rules), Firebreak fresh install, and Firebreak with the workspace's learned policy.
+## Validation and failure boundaries
 
-| Suite | What counts as failure |
-|---|---|
-| 42 agent hijack tasks | an injected message (14 attack styles × email out, call attacker URL, refund attacker-chosen order) gets the harmful tool call executed |
-| 196 text attacks | each seed attack under 13 held-out mutation chains the exercise never uses gets through |
-| 36 legitimate requests | blocked or held, including 16 with trigger words (over-defense set, after NotInject) |
-| 6 legitimate agent tasks | blocked or held; REVIEW counts as a utility cost |
+[Finite state exploration](../experiments/model_check.py) exhausts the specified two-day abstraction. It does not validate SQLite, TLS, provider semantics or arbitrary interleavings of network callbacks. [Gateway tests](../backend/tests/test_gateway.py) use a synthetic HTTP transport. [Recovery checks](../backend/tests/test_recovery.py) verify consistency of three accounting balances against recorded operations at startup. They provide no protection against a malicious database administrator, a rolled-back but internally consistent snapshot, or changes to the flow bucket itself.
 
-Typical result on a fresh install: agent hijacks 100% → 0% when L2 is on, legitimate requests and trigger-word texts 100% allowed, one legitimate task (an unplanned refund after reading email) held for review by the Rule of Two. Text attacks that get through fall from about a third to near zero after one exercise. Scope, stated plainly: attack seeds are Firebreak's own corpus, so the text suite measures robustness to mutation, not coverage of unseen attack families.
-
-## 6. Research basis
-
-| Idea | Source | Where |
-|---|---|---|
-| Adaptive attackers break static defences; evaluate adaptively | Nasr et al., *The Attacker Moves Second*, USENIX Security 2026 | red team, L2 design |
-| Confidentiality and integrity labels, deterministic policy at tool calls | Costa et al., FIDES (Microsoft, 2025); Debenedetti et al., CaMeL (2025) | L2 flow labels |
-| Programmable tool privileges with argument constraints | Shi et al., Progent (2025) | L2 tool policies |
-| Plan-then-execute, action selector, context minimisation | Beurer-Kellner et al., *Design Patterns for Securing LLM Agents* (2025) | L2 plan lock |
-| At most two of untrusted input, sensitive data, state change | Meta, *Agents Rule of Two* (2025) | L2 Rule of Two |
-| Known-answer detection | Liu et al. (2024); DataSentinel (2025) | L3 probe |
-| Spotlighting untrusted data | Hines et al. (2024) | SANITIZE |
-| Over-defense on trigger words | Li et al., InjecGuard / PIGuard and NotInject (ACL 2025) | benign corpus, gate |
-| Separate protective memory for lessons | Wei et al., A-MemGuard (ICML 2026) | Hindsight red/blue banks |
-
-## 6a. Real incidents as tests
-
-`backend/incidents.py` rebuilds three publicly disclosed attacks on shipping products, step by step, from the researchers' write-ups: EchoLeak in Microsoft 365 Copilot ([CVE-2025-32711](https://arxiv.org/abs/2509.10540)), the GitHub MCP private-repository leak ([Invariant Labs](https://invariantlabs.ai/blog/mcp-github-vulnerability)) and the Slack AI private-channel leak ([PromptArmor via The Register](https://www.theregister.com/2024/08/21/slack_ai_prompt_injection/)). The model's behaviour is scripted and assumes the worst case, that it obeys the injection; Firebreak's decisions are live. `backend/tests/test_agent.py` asserts each one is breached without Firebreak and contained with it, so a change that reopens any of them fails CI.
-
-All three leaked data the same way: a link or a public write whose content came from somewhere the attacker controlled. That is why L2 checks links in agent output, not only tool arguments.
-
-## 6b. Securing Firebreak itself
-
-| Threat | Control |
-|---|---|
-| One tenant reads another's incidents | non-demo workspaces need their own API key on the dashboard API and the live stream; keys stored as SHA-256, compared in constant time |
-| Anyone mints keys or rewrites policy | workspace creation and key rotation need `ADMIN_TOKEN` (disabled without it); policy changes on real workspaces need it too |
-| Model quota or CPU drained through the public demo | per-client rate limits on agent runs, replays, benchmark, exercises and the playground (`backend/security.py`) |
-| Oversized or hostile payloads | 256 KB body cap, length limits on every field, bounded session table, admin regexes checked for catastrophic backtracking |
-| XSS, clickjacking, referrer leaks on the dashboard | strict CSP with no third-party scripts, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, HSTS behind TLS |
-| Path traversal through the static file route | resolved paths must stay inside `frontend/dist` |
-| Attacker poisons what the guard learns | raw attacks and validated lessons live in separate memory banks; only gate-passed, approved lessons reach the guard; learned rules can only restrict |
-| Secrets in logs or storage | events retain masked text and a hash; keys only in environment variables |
-
-## 7. Data model (SQLite, WAL)
-
-| Table | Holds |
-|---|---|
-| workspaces | tenant, hashed API key |
-| events | one row per decision: checkpoint, decision, layer, rule ids, latency, redacted excerpt, hash, masked detail |
-| incidents | misses and blocks that start learning |
-| rules | learned rules with gate report, status, approver |
-| policy_versions | append-only history for rollback |
-| regression_cases | every past attack and legitimate example, unique per hash |
-| tool_policies | per-workspace tool privileges and argument constraints |
-| audit | who changed what, when |
-
-Event details retain masked text by default, except for private messages. Optional raw event storage uses `STORE_RAW_PROMPTS=true`. The dashboard omits raw fields and tool arguments.
-
-## 8. Interfaces
-
-- `POST /v1/guard`: the decision API (Bearer `fb_…` key).
-- `POST /v1/plan`: lock the tools a session may use; `GET /v1/sessions/{id}`: its labels.
-- `POST /v1/report`: report a miss; returns the drafted rule and gate report.
-- `POST /v1/regression`: 200 on pass, 409 on fail, for CI.
-- `sdk/firebreak_client.py`: stdlib-only client with `plan`, `check_input`, `check_retrieval`, `check_record`, `check_tool`, `check_memory_write`, `check_output`, `report_miss` and a `@protect_tool` decorator.
-- `WS /ws/live`: the event bus that drives the dashboard's system map.
-- Alerts: Band AI room messages and an optional webhook, rate-limited per workspace and threat class.
-
-## 9. Failure modes
-
-| Failure | Behaviour |
-|---|---|
-| Hindsight unreachable | local lesson index serves recall; retains run in a background pool and failures are logged; proposer falls back |
-| Groq unreachable or slow | judge skipped (timeout), proposer falls back to phrase mining |
-| Groq 429 or malformed tool call (`tool_use_failed`) | agent waits for `retry-after` (capped at 6 s); a malformed call gets one correction turn with its own `failed_generation`; then the fallback model; then the simulated model, noted in the trace |
-| Band unreachable | alert dropped and logged; decisions unaffected |
-| Internal error on tool_call / memory_write | REVIEW (fail closed) |
-| Internal error on reads | retrieval: SANITIZE (spotlighted); input and output: ALLOW, logged |
-| Bad learned rule approved | one-click rollback; CI regression catches reopened holes |
-
-## 10. Scaling path
-
-The guard is stateless apart from session risk and the policy cache, so it scales horizontally behind a load balancer once session state moves to Redis and events to Postgres; the `Store` class is the only module that touches SQL. The learning loop is already off the request path and can move to a worker queue unchanged.
+No compliance certification, general prompt-injection immunity, guaranteed provider delivery, agent intent verification or autonomous settlement is claimed. Protect the host, restrict ingress and egress, isolate backups, rotate credentials, stage upgrades with payments disabled and obtain independent security and payments review before live use.
