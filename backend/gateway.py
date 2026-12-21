@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actions import ActionLedger
-from backend.tool_router import ActionGrant, Invocation, registry, unique
+from backend.tool_router import ActionGrant, Invocation, Review, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -287,6 +287,14 @@ def create_app(env=None, *, transport=None):
         @app.delete("/v1/action-grants/{grant_id}", dependencies=[Depends(reviewer)])
         def revoke_action(grant_id: Identifier):
             return app.state.actions.revoke(workspace, grant_id)
+
+        @app.post("/v1/action-grants/{grant_id}/approve", dependencies=[Depends(reviewer)])
+        def approve(grant_id: Identifier, body: Review):
+            handler = tools.get(body.tool)
+            if handler is None or handler.effect != "external":
+                raise HTTPException(403, "not_external")
+            return app.state.actions.approve(workspace, grant_id, binding=handler.binding(body.arguments),
+                                             **body.model_dump(exclude={"arguments"}))
 
         @app.post("/v1/actions")
         def execute(body: Invocation, agent: Annotated[str, Depends(worker)]):

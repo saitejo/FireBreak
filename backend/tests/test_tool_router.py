@@ -35,7 +35,8 @@ def test_general_only_isolated_and_retry(tmp_path):
         assert c.delete("/v1/action-grants/write", headers=auth(OPERATOR)).status_code == 200
         report = c.get("/v1/overview", headers=auth(OPERATOR))
         assert report.json()["actions"]["grants"][0]["used_calls"] == 1
-        assert all(key not in report.text for key in ("binding", "arguments", "https:", "token", AGENT, "fields"))
+        assert report.json()["actions"]["tools"][0]["url"].startswith("https://tools.example.invalid/")
+        assert all(key not in report.text for key in ("binding", "arguments", "token", AGENT, "fields"))
     with TestClient(create_app(cfg, transport=httpx.MockTransport(handlers))) as c:
         assert c.post("/v1/actions", headers=auth(AGENT), json=post).json()["fresh"] is False
         assert len(handlers.calls) == 1

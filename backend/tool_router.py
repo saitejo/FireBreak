@@ -27,6 +27,16 @@ class ActionGrant(Action):
     max_calls: int = Field(ge=1, le=1000)
 
 
+class Review(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    agent: str = Field(pattern=IDENT)
+    run_id: str = Field(pattern=IDENT)
+    tool: str = Field(pattern=TOOL, max_length=128)
+    arguments: dict
+    generation: int = Field(ge=1, le=2**53-1)
+    used_calls: int = Field(ge=0, lt=1000)
+
+
 class Invocation(Action):
     request_id: str = Field(pattern=IDENT)
 
@@ -62,7 +72,7 @@ class Handler:
     token: str = field(repr=False)
 
     def public(self):
-        return {"name": self.name, "version": self.version, "effect": self.effect}
+        return {"name": self.name, "version": self.version, "effect": self.effect, "url": self.url}
 
     def binding(self, args):
         try:

@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS action_operations (
 );
 CREATE INDEX IF NOT EXISTS action_unresolved ON action_operations(workspace,status,created_at);
 CREATE INDEX IF NOT EXISTS action_grant_usage ON action_operations(workspace,grant_id);
+CREATE TABLE IF NOT EXISTS action_reviews (
+ workspace TEXT NOT NULL, grant_id TEXT NOT NULL, generation INTEGER NOT NULL,
+ used_calls INTEGER NOT NULL, approved_until INTEGER NOT NULL,
+ PRIMARY KEY(workspace,grant_id,generation,used_calls)
+);
 CREATE TABLE IF NOT EXISTS action_events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace TEXT NOT NULL,
  event TEXT NOT NULL, reason TEXT, grant_id TEXT, operation_id TEXT, timestamp INTEGER NOT NULL
@@ -174,6 +179,30 @@ class ActionLedger:
                              WHERE workspace=? AND run_id=? AND effect IN ('private_read','legacy')""",
                           (workspace, run_id)).fetchone()[0]
 
+    def approve(self, workspace, grant_id, agent, run_id, tool, binding, generation, used_calls):
+        """Authorize the next external reservation at one precise private-read generation."""
+        with self._transaction(workspace, "approve") as db:
+            grant = db.execute("SELECT * FROM action_grants WHERE workspace=? AND grant_id=?",
+                               (workspace, grant_id)).fetchone()
+            now = int(time.time())
+            if (not grant or grant["revoked"] or grant["expires_at"] <= now
+                    or grant["used_calls"] >= grant["max_calls"]
+                    or (grant["agent"], grant["run_id"], grant["tool"], grant["binding"], grant["used_calls"])
+                    != (agent, run_id, tool, binding, used_calls)
+                    or generation < 1 or self._generation(db, workspace, run_id) != generation):
+                raise Denied("review_scope_mismatch")
+            cursor = (workspace, grant_id, generation, used_calls)
+            prior = db.execute("""SELECT approved_until FROM action_reviews
+                                  WHERE workspace=? AND grant_id=? AND generation=? AND used_calls=?""", cursor).fetchone()
+            if prior:
+                if prior[0] <= now:
+                    raise Denied("review_expired")
+                return {"approved_until": prior[0]}
+            expires = min(now + 300, grant["expires_at"])
+            db.execute("INSERT INTO action_reviews VALUES(?,?,?,?,?)", (*cursor, expires))
+            self._event(db, workspace, "egress_approved", grant_id=grant_id)
+            return {"approved_until": expires}
+
     def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding, *, effect="external"):
 
         with self._transaction(workspace, "reserve") as db:
@@ -207,8 +236,15 @@ class ActionLedger:
                 raise Denied("call_limit")
             if effect not in ("read", "private_read", "external", "write"):
                 raise Denied("invalid_input")
-            if effect == "external" and self._generation(db, workspace, run_id):
-                raise Denied("private_run")
+            if effect == "external":
+                generation = self._generation(db, workspace, run_id)
+                if generation:
+                    # Advancing used_calls atomically consumes the approval, even on timeout.
+                    approval = db.execute("""SELECT 1 FROM action_reviews WHERE workspace=? AND grant_id=?
+                                             AND generation=? AND used_calls=? AND approved_until>?""",
+                                          (workspace, grant_id, generation, grant["used_calls"], now)).fetchone()
+                    if not approval:
+                        raise Denied("private_run")
             operation_id = secrets.token_hex(24)
             db.execute(
                 "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -261,7 +297,17 @@ class ActionLedger:
             db.execute("BEGIN")
             try:
                 grants = [self._public_grant(row) for row in db.execute(
-                    "SELECT * FROM action_grants WHERE workspace=? ORDER BY created_at DESC,rowid DESC", (workspace,)
+                    """WITH history AS (
+                         SELECT run_id, count(*) AS generation FROM action_operations
+                         WHERE workspace=? AND effect IN ('private_read','legacy') GROUP BY run_id
+                       )
+                       SELECT g.*, coalesce(h.generation,0) AS generation, r.approved_until
+                       FROM action_grants g LEFT JOIN history h ON g.run_id=h.run_id
+                       LEFT JOIN action_reviews r ON r.workspace=g.workspace AND r.grant_id=g.grant_id
+                         AND r.generation=h.generation AND r.used_calls=g.used_calls
+                         AND g.revoked=0 AND r.approved_until>?
+                       WHERE g.workspace=? ORDER BY g.created_at DESC,g.rowid DESC""",
+                    (workspace, int(time.time()), workspace)
                 )]
                 events = [dict(row) for row in db.execute(
                     "SELECT * FROM action_events WHERE workspace=? ORDER BY seq DESC LIMIT 100", (workspace,)
