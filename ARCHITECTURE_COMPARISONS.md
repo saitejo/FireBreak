@@ -22,3 +22,16 @@
 ## A3 premeasurement contract
 
 Against A2, add continuous refill to bound gross new authorizations over every time interval, including midnight. Compare two identical bursts just across midnight, then evenly spaced ordinary traffic and legitimate concentrated demand. Require the interval bound to hold at every prefix, no ordinary denials, no duplicate charges on retries, and explicitly publish concentrated utility lost. Reject on invariant failure. Measure admission in cents, separate from actual settlement.
+
+| A3 vs A2 (6f86b98) | A2 admissions | A3 admissions | Policy decision |
+| --- | ---: | ---: | --- |
+| $10 requests across midnight | 48/48 ($480) | 6/48 ($60) | 8× lower admitted burst under this trace |
+| One $10 request per hour | 48/48 | 48/48 | No ordinary traffic lost |
+| 12 legitimate $10 simultaneous requests | 12/12 | 6/12 | 50% denied. Do not impose this tight setting without traffic data. |
+
+[Paired executable traces](experiments/flow.py) use D=$240/day, U=$240 and B=$60 in A3. Each admitted request obtains a synthetic receipt immediately. All contiguous A3 intervals respected the bound. Keep the mechanism. Default B=D for less restrictive deployments. New databases start full. A downgrade cannot ignore accumulated credit or unresolved amounts. Drain and reconcile before any downgrade.
+
+## Review ranking track
+
+- [T1 vs T0](docs/TRIAGE.md), seed 731. Precision at 20% review capacity rose from 0.5859 to 0.6484. The paired lower bound touched zero. Brier increased from 0.1516 to 0.1532. Reject promotion.
+- [T2 vs T1](docs/TRIAGE_V2.md), fresh seed 1907, both refit on the same input. Brier fell from 0.177413 to 0.176902 with paired difference interval [−0.002364, 0.001567]. Ranking unchanged. Reject promotion. Do not compare T1 across seeds as a version gain.

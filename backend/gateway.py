@@ -6,7 +6,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Annotated
 
@@ -88,7 +88,7 @@ def create_app(env=None, *, transport=None):
     key = env.get("FB_STRIPE_KEY", "")
     inbox_key = env.get("FB_INBOX_TOKEN", "")
     agents = {}
-    daily = unresolved_limit = 0
+    daily = unresolved_limit = burst_limit = 0
     if mode == "gateway":
         agents = json.loads(env.get("FB_AGENTS", "{}"), object_pairs_hook=_unique)
         if (not isinstance(agents, dict) or not agents or len(agents) > 100
@@ -97,6 +97,9 @@ def create_app(env=None, *, transport=None):
             raise RuntimeError("Configure FB_WORKSPACE and FB_AGENTS")
         daily = int(env.get("FB_DAILY_LIMIT_CENTS", "0"))
         unresolved_limit = int(env.get("FB_UNRESOLVED_LIMIT_CENTS", str(daily)))
+        burst_limit = int(env.get("FB_BURST_CENTS", str(daily)))
+        if not 0 < burst_limit <= daily:
+            raise RuntimeError("FB_BURST_CENTS must be positive and no larger than the daily limit")
         if not 0 < unresolved_limit <= 99_999_999:
             raise RuntimeError("Invalid FB_UNRESOLVED_LIMIT_CENTS")
         if not 0 < daily <= 99_999_999:
@@ -125,7 +128,7 @@ def create_app(env=None, *, transport=None):
                 app.state.inbox = Inbox(root / "pilots.db")
             yield
         else:
-            app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit)
+            app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
             app.state.stripe = StripeRefunds(key, transport=transport)
             try:
                 yield
@@ -177,6 +180,20 @@ def create_app(env=None, *, transport=None):
     @app.get("/health")
     def health():
         return {"status": "ok", "mode": mode}
+
+    @app.get("/ready")
+    def ready():
+        if mode == "site":
+            if not inbox_key or not (WEB / "index.html").is_file() or not (WEB / "assets").is_dir():
+                raise HTTPException(503, "site_not_configured")
+            path, table = app.state.inbox.path, "applications"
+        else:
+            path, table = app.state.ledger.path, "refund_operations"
+        with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(f"SELECT 1 FROM {table} LIMIT 1")
+            db.rollback()
+        return {"ready": True, "mode": mode}
 
     @app.get("/guide")
     def guide():
@@ -261,7 +278,7 @@ def create_app(env=None, *, transport=None):
     def overview():
         ledger = app.state.ledger
         return {"workspace": workspace, "daily_limit_cents": daily, "used_cents": ledger.daily_spent(workspace),
-                "outstanding_cents": ledger.outstanding(workspace), "unresolved_limit_cents": unresolved_limit,
+                "burst_cents": burst_limit, "outstanding_cents": ledger.outstanding(workspace), "unresolved_limit_cents": unresolved_limit,
                 "grants": ledger.grants(workspace), "events": ledger.events(workspace),
                 "unresolved": ledger.unresolved(workspace), "live": app.state.stripe.live}
 

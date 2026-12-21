@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS refund_day_spend (
  workspace TEXT NOT NULL, day INTEGER NOT NULL, cents INTEGER NOT NULL,
  PRIMARY KEY(workspace, day)
 );
+CREATE TABLE IF NOT EXISTS refund_flow (
+ workspace TEXT PRIMARY KEY, tick INTEGER NOT NULL, credit INTEGER NOT NULL CHECK(credit >= 0)
+);
 CREATE TABLE IF NOT EXISTS refund_outstanding (
  workspace TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK (cents >= 0)
 );
@@ -66,7 +69,8 @@ CREATE TABLE IF NOT EXISTS refund_migrations (name TEXT PRIMARY KEY);
 
 
 class Ledger:
-    def __init__(self, path, *, unresolved_limit=None):
+    def __init__(self, path, *, unresolved_limit=None, burst_limit=None):
+        self.burst_limit = None if burst_limit is None else _positive(burst_limit)
         self.unresolved_limit = None if unresolved_limit is None else _positive(unresolved_limit)
         self.path = path
         with self._connection() as db:
@@ -213,6 +217,20 @@ class Ledger:
                 outstanding = db.execute("SELECT cents FROM refund_outstanding WHERE workspace=?", (workspace,)).fetchone()
                 if amount_cents > self.unresolved_limit - (outstanding[0] if outstanding else 0):
                     raise Denied("unresolved_limit")
+            if self.burst_limit is not None:
+                # Integer cent-seconds preserve fractional credit between reservations.
+                bucket = db.execute("SELECT tick,credit FROM refund_flow WHERE workspace=?", (workspace,)).fetchone()
+                credit = self.burst_limit * 86400
+                if bucket:
+                    elapsed = now - bucket["tick"]
+                    if elapsed < 0:
+                        raise Denied("clock_regression")
+                    credit = min(credit, bucket["credit"] + elapsed * daily_limit_cents)
+                if 86400 * amount_cents > credit:
+                    raise Denied("burst_limit")
+                # Charge *attempts*. Even a failed preflight consumes burst credit.
+                db.execute("INSERT INTO refund_flow VALUES(?,?,?) ON CONFLICT(workspace) DO UPDATE SET tick=excluded.tick, credit=excluded.credit",
+                           (workspace, now, credit - 86400 * amount_cents))
             operation_id = secrets.token_hex(24)
             db.execute(
                 "INSERT INTO refund_operations(operation_id,workspace,agent,grant_id,request_id,charge,amount_cents,day,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
