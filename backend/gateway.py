@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actions import ActionLedger
-from backend.tool_router import ActionGrant, Invocation, Review, registry, unique
+from backend.tool_router import ActionGrant, Invocation, Recovery, Review, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -295,6 +295,17 @@ def create_app(env=None, *, transport=None):
                 raise HTTPException(403, "not_external")
             return app.state.actions.approve(workspace, grant_id, binding=handler.binding(body.arguments),
                                              **body.model_dump(exclude={"arguments"}))
+
+        @app.post("/v1/action-operations/{operation_id}/reconcile", dependencies=[Depends(reviewer)])
+        def recover_action(operation_id: Identifier, body: Recovery):
+            handler = tools.get(body.tool)
+            if handler is None:
+                raise HTTPException(403, "unregistered_tool")
+            ledger = app.state.actions
+            status = ledger.check_receipt_scope(workspace, operation_id, body.tool, handler.binding(body.arguments))
+            if status != "completed" and not handler.verify(operation_id, transport):
+                raise HTTPException(409, "unverified_receipt")
+            return ledger.finish(workspace, operation_id, "completed")
 
         @app.post("/v1/actions")
         def execute(body: Invocation, agent: Annotated[str, Depends(worker)]):

@@ -27,6 +27,12 @@ class ActionGrant(Action):
     max_calls: int = Field(ge=1, le=1000)
 
 
+class Recovery(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    tool: str = Field(pattern=TOOL, max_length=128)
+    arguments: dict
+
+
 class Review(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     agent: str = Field(pattern=IDENT)
@@ -88,12 +94,27 @@ class Handler:
         """One dispatch, no credential forwarding or shared cookie jar. None means unknown."""
         data = {"operation_id": op, "agent": agent, "run_id": body.run_id,
                 "tool": self.name, "arguments": body.arguments}
-        headers = {"Authorization": "Bearer " + self.token, "Idempotency-Key": op,
-                   "Accept-Encoding": "identity", "Accept": "application/json"}
+        obj = self._request("POST", transport, json=data, headers={"Idempotency-Key": op})
+        if (type(obj) is dict and set(obj) == {"operation_id", "result"} and obj["operation_id"] == op
+                and type(obj["result"]) is dict):
+            try:
+                validate_json(obj["result"])
+            except ValueError:
+                return None
+            return obj["result"]
+        return None
+
+    def verify(self, op, transport):
+        obj = self._request("GET", transport, params={"operation_id": op})
+        return obj == {"operation_id": op, "tool": self.name, "status": "completed"}
+
+    def _request(self, method, transport, **kwargs):
+        headers = {"Authorization": "Bearer " + self.token, "Accept-Encoding": "identity",
+                   "Accept": "application/json", **kwargs.pop("headers", {})}
         try:
             with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
                               timeout=httpx.Timeout(8, connect=3)) as client:
-                with client.stream("POST", self.url, json=data, headers=headers) as res:
+                with client.stream(method, self.url, headers=headers, **kwargs) as res:
                     if (res.status_code != 200 or res.headers.get("content-encoding", "identity") != "identity"
                             or res.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"):
                         return None
@@ -103,11 +124,8 @@ class Handler:
                             return None
                         raw.extend(chunk)
             obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
-            if (type(obj) is dict and set(obj) == {"operation_id", "result"} and obj["operation_id"] == op
-                    and type(obj["result"]) is dict):
-                validate_json(obj["result"])
-                json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
-                return obj["result"]
+            json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+            return obj
         except (httpx.HTTPError, ValueError, RecursionError):
             pass
         return None

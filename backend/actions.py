@@ -262,6 +262,15 @@ class ActionLedger:
             self._event(db, workspace, "reserved", grant_id=grant_id, operation_id=operation_id)
             return {"operation_id": operation_id, "status": "pending", "fresh": True}
 
+    def check_receipt_scope(self, workspace, operation_id, tool, binding):
+        with self._transaction(workspace, "reconcile") as db:
+            row = db.execute("""SELECT o.status, g.tool, g.binding FROM action_operations o
+                                JOIN action_grants g ON g.grant_id=o.grant_id AND g.workspace=o.workspace
+                                WHERE o.workspace=? AND o.operation_id=?""", (workspace, operation_id)).fetchone()
+            if not row or (row["tool"], row["binding"]) != (tool, binding):
+                raise Denied("receipt_scope_mismatch")
+            return row["status"]
+
     def finish(self, workspace, operation_id, status):
         with self._transaction(workspace, "finish") as db:
             _id(operation_id)

@@ -75,3 +75,9 @@ A8 accepts a new request ID if a multi-use grant still has capacity. On identica
 ## A10 premeasurement contract · recovery without resubmission
 
 Against A9, simulate a provider committing a write whose response is lost. An operator must be able to recover a matching receipt by one read-only lookup, without a second mutation or returning private results to the operator. Require zero acceptances for a wrong handler, wrong arguments, unrelated operation, wrong identity, unavailable or ambiguous receipt. Count handler writes and GETs separately. Require the recovered grant to admit a subsequent independent approved use when it has remaining capacity.
+
+**A10 versus A9 (e1ceada).** [Lost response trace](experiments/action_recovery.py) changed verified recovery from 404 to 200, handler GET count from zero to one, and successful next independent use from 0/1 to 1/1. Both versions made exactly one mutation through replay. [Negative tests](backend/tests/test_tool_recovery.py) retained the hold on all seven malformed or unavailable receipt variants. Neither agent nor issuer credentials can perform this operation. Recovery requires the original binding and a trustworthy read-only confirmation endpoint. No budget is restored.
+
+## A11 premeasurement contract · run containment
+
+Compare A10 and A11 on a shared run across two agents, a public/private read, a write, and an external send with prior review. After an operator stops the run, require zero fresh handler calls, no new grants or approvals for that run even after restart, and successful independent control traffic. Preserve receipt lookups and pre-stop replay. Measure the cost of a permanent stop, including any work already admitted. Protect the run even if stopped before first grant issuance. Do not claim cancellation of in-flight work or coverage of independent provider adapters without run identifiers.
