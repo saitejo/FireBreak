@@ -35,3 +35,7 @@ Python 3.13.5, SQLite 3.50.1, macOS 27.4 arm64. 40 measured pairs per size. Late
 | 120,000 | 51.0500 / 53.1510 | 1.2276 / 1.7111 | 41.58x / 31.06x |
 
 The 1000x target was exceeded only for median lookup at 120,000 records in this run. Full reservation peaked at 41.58x median. The full transaction includes fixed work and durable writes, which limit the end-to-end speedup. The benchmark makes no 1000x end-to-end claim.
+
+## Independent repeat of the frozen A1 implementation
+
+The [raw rerun](results/a1-accounting.txt) used the accounting script and ledger from commit `49c22d6` with 40 pairs per size. At 120k rows, the lookup p50 ratio was 1,016.23× and the full reservation p50 ratio was 43.51×. Their respective p95 ratios were 861.88× and 36.69×. This repeat uses the same host and concentrated distribution. It does not measure network throughput or the added A2 and A3 controls. Use that commit's files for exact historical reproduction, as later versions charge additional counters.

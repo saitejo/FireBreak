@@ -88,10 +88,34 @@ class Ledger:
                 if not db.execute("SELECT 1 FROM refund_migrations WHERE name='outstanding_v1'").fetchone():
                     db.execute("INSERT INTO refund_outstanding SELECT workspace,SUM(amount_cents) FROM refund_operations WHERE status IN ('pending','unknown') GROUP BY workspace")
                     db.execute("INSERT INTO refund_migrations VALUES('outstanding_v1')")
+                self._verify_balances(db)
                 db.commit()
             except BaseException:
                 db.rollback()
                 raise
+
+    @staticmethod
+    def _verify_balances(db):
+        """Recompute balances before serving. SQLite holds the writer lock during this check."""
+        if db.execute("""SELECT 1 FROM refund_operations o LEFT JOIN refund_grants g
+                         ON o.workspace=g.workspace AND o.grant_id=g.grant_id
+                         WHERE g.grant_id IS NULL OR g.agent != o.agent OR g.charge != o.charge
+                         OR o.status NOT IN ('pending','submitted','declined','unknown')
+                         OR o.amount_cents <= 0 OR o.day != o.created_at / 86400 LIMIT 1""").fetchone():
+            raise sqlite3.IntegrityError("ledger mismatch: operation")
+        for table, keys, condition in (
+            ("refund_grant_spend", "workspace,grant_id", "status != 'declined'"),
+            ("refund_day_spend", "workspace,day", "status != 'declined'"),
+            ("refund_outstanding", "workspace", "status IN ('pending','unknown')"),
+        ):
+            # Union with a negative copy detects missing, extra and incorrect balances.
+            query = f"""SELECT 1 FROM (
+                SELECT {keys}, SUM(amount_cents) AS delta FROM refund_operations
+                WHERE {condition} GROUP BY {keys}
+                UNION ALL SELECT {keys}, -cents AS delta FROM {table}
+            ) GROUP BY {keys} HAVING SUM(delta) != 0 LIMIT 1"""
+            if db.execute(query).fetchone():
+                raise sqlite3.IntegrityError(f"ledger mismatch: {table}")
 
     @contextmanager
     def _connection(self):

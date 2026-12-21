@@ -35,3 +35,13 @@ Against A2, add continuous refill to bound gross new authorizations over every t
 
 - [T1 vs T0](docs/TRIAGE.md), seed 731. Precision at 20% review capacity rose from 0.5859 to 0.6484. The paired lower bound touched zero. Brier increased from 0.1516 to 0.1532. Reject promotion.
 - [T2 vs T1](docs/TRIAGE_V2.md), fresh seed 1907, both refit on the same input. Brier fell from 0.177413 to 0.176902 with paired difference interval [−0.002364, 0.001567]. Ranking unchanged. Reject promotion. Do not compare T1 across seeds as a version gain.
+
+## A4 premeasurement contract
+
+Compared with A3 (b8b11b6), verify the materialized accounting totals from the underlying operation journal before enabling requests. Inject a missing grant counter, a reduced daily balance and a reduced unresolved balance independently in throwaway databases. Require all three to stop startup, while an untouched journal still starts. Record restart overhead and limits. No speed improvement is expected.
+
+## Text review track
+
+[J0 → J1 → J2](docs/TEXT_JUDGE.md), seed 1729, 72 held-out examples from four unseen template families. J0 lexical and J1 learned linear models both achieved 75% accuracy. Average precision improved from 0.688 to 0.791 but false positives doubled from 9 to 18. The neural J2 fell to 62.5% accuracy and 0.610 AP with 27 false positives. Reject J2. Keep all judges offline.
+
+**A4 result.** All three independent drift injections started under A3 and all three fail closed under A4. Clean startup still passes. The [15-pair local warm restart measurement](docs/results/recovery.txt) with 120,000 synthetic operations rose from 0.3564 to 107.3606 ms. At 100 operations the change was 0.2693 to 0.3893 ms. Accept this startup cost. The check runs once, outside the request path. It cannot detect a coherently altered database, missing history after a restore, or incorrect external payment evidence. [Test](backend/tests/test_recovery.py) · [Measurement](experiments/recovery.py).

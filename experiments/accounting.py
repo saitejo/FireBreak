@@ -90,6 +90,8 @@ def seed(path, count, now):
             used = sum(i % 3 != 1 for i in range(count))
             db.execute("INSERT INTO refund_grant_spend VALUES(?,?,?)", ("ws", "grant", used))
             db.execute("INSERT INTO refund_day_spend VALUES(?,?,?)", ("ws", day, used))
+            # A2 and later migrations also track unresolved amounts.
+            db.execute("INSERT INTO refund_outstanding VALUES(?,?)", ("ws", count // 3))
             db.commit()
         except BaseException:
             db.rollback()
