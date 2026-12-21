@@ -16,6 +16,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.actions import ActionLedger
+from backend.tool_router import ActionGrant, Invocation, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -72,13 +74,6 @@ def _authorize(request: Request, tokens):
     raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Bearer"})
 
 
-def _unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate fields")
-    return result
-
-
 def create_app(env=None, *, transport=None):
     env = os.environ if env is None else env
     mode = env.get("FB_MODE", "site")
@@ -88,31 +83,36 @@ def create_app(env=None, *, transport=None):
     key = env.get("FB_STRIPE_KEY", "")
     inbox_key = env.get("FB_INBOX_TOKEN", "")
     agents = {}
+    tools = {}
     daily = unresolved_limit = burst_limit = 0
     if mode == "gateway":
-        agents = json.loads(env.get("FB_AGENTS", "{}"), object_pairs_hook=_unique)
+        agents = json.loads(env.get("FB_AGENTS", "{}"), object_pairs_hook=unique)
         if (not isinstance(agents, dict) or not agents or len(agents) > 100
                 or not all(re.fullmatch(ID_PATTERN, name) for name in agents)
                 or not re.fullmatch(ID_PATTERN, workspace)):
             raise RuntimeError("Configure FB_WORKSPACE and FB_AGENTS")
-        daily = int(env.get("FB_DAILY_LIMIT_CENTS", "0"))
-        unresolved_limit = int(env.get("FB_UNRESOLVED_LIMIT_CENTS", str(daily)))
-        burst_limit = int(env.get("FB_BURST_CENTS", str(daily)))
-        if not 0 < burst_limit <= daily:
-            raise RuntimeError("FB_BURST_CENTS must be positive and no larger than the daily limit")
-        if not 0 < unresolved_limit <= 99_999_999:
-            raise RuntimeError("Invalid FB_UNRESOLVED_LIMIT_CENTS")
-        if not 0 < daily <= 99_999_999:
-            raise RuntimeError("Set FB_DAILY_LIMIT_CENTS between 1 and 99999999")
-        if not re.fullmatch(r"[sr]k_(test|live)_[A-Za-z0-9]{16,}", key):
-            raise RuntimeError("Configure a Stripe key")
-        if "_live_" in key and env.get("FB_ALLOW_LIVE") != "yes":
-            raise RuntimeError("Live payments are disabled")
-        _tokens([operator, issuer, *agents.values()])
-        if key in [issuer, operator, *agents.values()] or inbox_key:
+        tools = registry(env.get("FB_TOOLS", "{}"))
+        if not key and not tools:
+            raise RuntimeError("Configure FB_TOOLS or the Stripe adapter")
+        if key:
+            daily = int(env.get("FB_DAILY_LIMIT_CENTS", "0"))
+            unresolved_limit = int(env.get("FB_UNRESOLVED_LIMIT_CENTS", str(daily)))
+            burst_limit = int(env.get("FB_BURST_CENTS", str(daily)))
+            if not 0 < burst_limit <= daily:
+                raise RuntimeError("FB_BURST_CENTS must be positive and no larger than the daily limit")
+            if not 0 < unresolved_limit <= 99_999_999:
+                raise RuntimeError("Invalid FB_UNRESOLVED_LIMIT_CENTS")
+            if not 0 < daily <= 99_999_999:
+                raise RuntimeError("Set FB_DAILY_LIMIT_CENTS between 1 and 99999999")
+            if not re.fullmatch(r"[sr]k_(test|live)_[A-Za-z0-9]{16,}", key):
+                raise RuntimeError("Configure a Stripe key")
+            if "_live_" in key and env.get("FB_ALLOW_LIVE") != "yes":
+                raise RuntimeError("Live payments are disabled")
+        _tokens([operator, issuer, *agents.values(), *(t.token for t in tools.values())])
+        if key in [issuer, operator, *agents.values(), *(t.token for t in tools.values())] or inbox_key:
             raise RuntimeError("Keep website and gateway credentials separate")
     elif mode == "site":
-        if key or operator or issuer or env.get("FB_AGENTS"):
+        if key or operator or issuer or env.get("FB_AGENTS") or env.get("FB_TOOLS"):
             raise RuntimeError("Never configure gateway credentials on the public site")
         if inbox_key:
             _tokens([inbox_key])
@@ -128,14 +128,18 @@ def create_app(env=None, *, transport=None):
                 app.state.inbox = Inbox(root / "pilots.db")
             yield
         else:
-            app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
-            app.state.stripe = StripeRefunds(key, transport=transport)
+            if tools:
+                app.state.actions = ActionLedger(str(root / "actions.db"))
+            if key:
+                app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
+                app.state.stripe = StripeRefunds(key, transport=transport)
             try:
                 yield
             finally:
-                app.state.stripe.close()
+                if key:
+                    app.state.stripe.close()
 
-    app = FastAPI(title="Firebreak", version="4.0.0", lifespan=lifespan, docs_url=None,
+    app = FastAPI(title="Firebreak", version="5.0.0", lifespan=lifespan, docs_url=None,
                   redoc_url=None, openapi_url="/openapi.json" if mode == "gateway" else None)
 
     @app.middleware("http")
@@ -149,7 +153,7 @@ def create_app(env=None, *, transport=None):
                     return JSONResponse({"detail": "body_too_large"}, 413)
                 raw.extend(chunk)
             try:
-                obj = json.loads(raw.decode(), object_pairs_hook=_unique)
+                obj = json.loads(raw.decode(), object_pairs_hook=unique)
                 if not isinstance(obj, dict):
                     raise ValueError
                 json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
@@ -186,13 +190,18 @@ def create_app(env=None, *, transport=None):
         if mode == "site":
             if not inbox_key or not (WEB / "index.html").is_file() or not (WEB / "assets").is_dir():
                 raise HTTPException(503, "site_not_configured")
-            path, table = app.state.inbox.path, "applications"
+            stores = [(app.state.inbox.path, "applications")]
         else:
-            path, table = app.state.ledger.path, "refund_operations"
-        with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(f"SELECT 1 FROM {table} LIMIT 1")
-            db.rollback()
+            stores = []
+            if tools:
+                stores.append((app.state.actions.path, "action_operations"))
+            if key:
+                stores.append((app.state.ledger.path, "refund_operations"))
+        for path, table in stores:
+            with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(f"SELECT 1 FROM {table} LIMIT 1")
+                db.rollback()
         return {"ready": True, "mode": mode}
 
     @app.get("/guide")
@@ -254,6 +263,51 @@ def create_app(env=None, *, transport=None):
     def worker(request: Request):
         return _authorize(request, agents)
 
+    @app.get("/v1/overview", dependencies=[Depends(reviewer)])
+    def overview():
+        result = {"workspace": workspace}
+        if tools:
+            result["actions"] = {**app.state.actions.overview(workspace),
+                                 "tools": [target.public() for target in tools.values()]}
+        if key:
+            result.update({**app.state.ledger.overview(workspace), "daily_limit_cents": daily,
+                           "burst_cents": burst_limit, "unresolved_limit_cents": unresolved_limit,
+                           "live": app.state.stripe.live})
+        return result
+
+    if tools:
+        @app.post("/v1/action-grants", dependencies=[Depends(trusted)])
+        def issue_action(body: ActionGrant):
+            now = int(time.time())
+            if body.tool not in tools or body.agent not in agents or not now < body.expires_at <= now + 86400:
+                raise HTTPException(422, "invalid_action_scope")
+            return app.state.actions.issue(workspace, binding=tools[body.tool].binding(body.arguments),
+                                           **body.model_dump(exclude={"arguments"}))
+
+        @app.delete("/v1/action-grants/{grant_id}", dependencies=[Depends(reviewer)])
+        def revoke_action(grant_id: Identifier):
+            return app.state.actions.revoke(workspace, grant_id)
+
+        @app.post("/v1/actions")
+        def execute(body: Invocation, agent: Annotated[str, Depends(worker)]):
+            handler = tools.get(body.tool)
+            if handler is None:
+                raise HTTPException(403, "unregistered_tool")
+            ledger = app.state.actions
+            receipt = ledger.reserve(workspace, agent, binding=handler.binding(body.arguments),
+                                     **body.model_dump(exclude={"arguments"}))
+            if not receipt["fresh"]:
+                return receipt
+            op = receipt["operation_id"]
+            result = handler.send(op, agent, body, transport)
+            status = "unknown" if result is None else "completed"
+            ledger.finish(workspace, op, status)
+            return {"operation_id": op, "fresh": True, "status": status,
+                    **({"result": result} if result is not None else {})}
+
+    if not key:
+        return app
+
     @app.post("/v1/grants", dependencies=[Depends(trusted)])
     def issue(body: Grant):
         now = int(time.time())
@@ -273,12 +327,6 @@ def create_app(env=None, *, transport=None):
             status, receipt = app.state.stripe.submit(op)
             op = ledger.finish(workspace, op["operation_id"], status, receipt)
         return {field: op[field] for field in ("operation_id", "status", "amount_cents")}
-
-    @app.get("/v1/overview", dependencies=[Depends(reviewer)])
-    def overview():
-        return {**app.state.ledger.overview(workspace), "workspace": workspace,
-                "daily_limit_cents": daily, "burst_cents": burst_limit,
-                "unresolved_limit_cents": unresolved_limit, "live": app.state.stripe.live}
 
     @app.get("/v1/operations/{operation_id}", dependencies=[Depends(reviewer)])
     def operation(operation_id: Identifier):

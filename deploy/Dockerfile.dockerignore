@@ -19,3 +19,5 @@
 !backend/intake.py
 !backend/operator/
 !backend/operator/**
+!backend/actions.py
+!backend/tool_router.py

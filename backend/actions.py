@@ -1,0 +1,258 @@
+"""Transactional, workspace-scoped authorization for bounded tool actions."""
+from contextlib import contextmanager
+import re
+import secrets
+import sqlite3
+import time
+
+from backend.ledger import Denied
+
+_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+_TOOL = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\Z")
+_BINDING = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _id(value):
+    if type(value) is not str or not _ID.fullmatch(value):
+        raise Denied("invalid_input")
+    return value
+
+
+def _binding(value):
+    if type(value) is not str or not _BINDING.fullmatch(value):
+        raise Denied("invalid_input")
+    return value
+
+
+def _tool(value):
+    if type(value) is not str or len(value) > 128 or not _TOOL.fullmatch(value):
+        raise Denied("invalid_input")
+    return value
+
+
+def _positive(value):
+    if type(value) is not int or not 0 < value <= 2**63 - 1:
+        raise Denied("invalid_input")
+    return value
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS action_grants (
+ workspace TEXT NOT NULL, grant_id TEXT NOT NULL, agent TEXT NOT NULL,
+ run_id TEXT NOT NULL, tool TEXT NOT NULL, binding TEXT NOT NULL,
+ expires_at INTEGER NOT NULL, max_calls INTEGER NOT NULL,
+ used_calls INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL, PRIMARY KEY(workspace,grant_id)
+);
+CREATE TABLE IF NOT EXISTS action_operations (
+ operation_id TEXT PRIMARY KEY, workspace TEXT NOT NULL, agent TEXT NOT NULL,
+ run_id TEXT NOT NULL, grant_id TEXT NOT NULL, request_id TEXT NOT NULL,
+ status TEXT NOT NULL, created_at INTEGER NOT NULL,
+ UNIQUE(workspace,agent,request_id)
+);
+CREATE INDEX IF NOT EXISTS action_unresolved ON action_operations(workspace,status,created_at);
+CREATE INDEX IF NOT EXISTS action_grant_usage ON action_operations(workspace,grant_id);
+CREATE TABLE IF NOT EXISTS action_events (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace TEXT NOT NULL,
+ event TEXT NOT NULL, reason TEXT, grant_id TEXT, operation_id TEXT, timestamp INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS action_event_workspace ON action_events(workspace,seq);
+"""
+
+
+class ActionLedger:
+    def __init__(self, path):
+        self.path = path
+        with self._connection() as db:
+            db.executescript(_SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                mismatch = db.execute("""
+                    SELECT 1 FROM action_grants g
+                    LEFT JOIN action_operations o ON o.workspace=g.workspace AND o.grant_id=g.grant_id
+                    GROUP BY g.workspace,g.grant_id
+                    HAVING g.used_calls != COUNT(o.operation_id) OR g.used_calls > g.max_calls
+                    LIMIT 1
+                """).fetchone()
+                orphan = db.execute("""
+                    SELECT 1 FROM action_operations o
+                    LEFT JOIN action_grants g ON o.workspace=g.workspace AND o.grant_id=g.grant_id
+                    WHERE g.grant_id IS NULL OR o.agent != g.agent OR o.run_id != g.run_id
+                    LIMIT 1
+                """).fetchone()
+                if mismatch or orphan:
+                    raise sqlite3.DatabaseError("inconsistent action ledger")
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    @contextmanager
+    def _connection(self):
+        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None):
+        db.execute(
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp) VALUES(?,?,?,?,?,?)",
+            (workspace, event, reason, grant_id, operation_id, int(time.time())),
+        )
+
+    @contextmanager
+    def _transaction(self, workspace, action):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("SAVEPOINT action")
+            try:
+                yield db
+            except Denied as exc:
+                db.execute("ROLLBACK TO action")
+                db.execute("RELEASE action")
+                self._event(db, workspace, action + "_denied", exc.reason)
+                db.commit()
+                raise
+            except BaseException:
+                db.rollback()
+                raise
+            else:
+                db.execute("RELEASE action")
+                db.commit()
+
+    def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls):
+        with self._transaction(workspace, "issue") as db:
+            for value in (grant_id, agent, run_id):
+                _id(value)
+            _tool(tool)
+            _binding(binding)
+            _positive(expires_at)
+            _positive(max_calls)
+            row = db.execute(
+                "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
+            ).fetchone()
+            if row:
+                if tuple(row[k] for k in ("agent", "run_id", "tool", "binding", "expires_at", "max_calls")) != (
+                    agent, run_id, tool, binding, expires_at, max_calls
+                ):
+                    raise Denied("grant_conflict")
+                return self._public_grant(row)
+            now = int(time.time())
+            if expires_at <= now:
+                raise Denied("grant_expired")
+            db.execute(
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now),
+            )
+            self._event(db, workspace, "grant_issued", grant_id=grant_id)
+            return self._public_grant(db.execute(
+                "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
+            ).fetchone())
+
+    @staticmethod
+    def _public_grant(row):
+        return {key: row[key] for key in row.keys() if key != "binding"}
+
+    @staticmethod
+    def _receipt(row, fresh):
+        return {"operation_id": row["operation_id"], "status": row["status"], "fresh": fresh}
+
+    def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding):
+        with self._transaction(workspace, "reserve") as db:
+            for value in (agent, run_id, grant_id, request_id):
+                _id(value)
+            _tool(tool)
+            _binding(binding)
+            grant = db.execute(
+                "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
+            ).fetchone()
+            if not grant:
+                raise Denied("grant_not_found")
+            if (grant["agent"], grant["run_id"], grant["tool"], grant["binding"]) != (
+                agent, run_id, tool, binding
+            ):
+                raise Denied("grant_mismatch")
+            previous = db.execute(
+                "SELECT * FROM action_operations WHERE workspace=? AND agent=? AND request_id=?",
+                (workspace, agent, request_id),
+            ).fetchone()
+            if previous:
+                if previous["run_id"] != run_id or previous["grant_id"] != grant_id:
+                    raise Denied("request_conflict")
+                return self._receipt(previous, False)
+            now = int(time.time())
+            if grant["revoked"]:
+                raise Denied("grant_revoked")
+            if now >= grant["expires_at"]:
+                raise Denied("grant_expired")
+            if grant["used_calls"] >= grant["max_calls"]:
+                raise Denied("call_limit")
+            operation_id = secrets.token_hex(24)
+            db.execute(
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now),
+            )
+            db.execute(
+                "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",
+                (workspace, grant_id),
+            )
+            self._event(db, workspace, "reserved", grant_id=grant_id, operation_id=operation_id)
+            return {"operation_id": operation_id, "status": "pending", "fresh": True}
+
+    def finish(self, workspace, operation_id, status):
+        with self._transaction(workspace, "finish") as db:
+            _id(operation_id)
+            if status not in ("completed", "unknown"):
+                raise Denied("invalid_input")
+            row = db.execute(
+                "SELECT * FROM action_operations WHERE workspace=? AND operation_id=?", (workspace, operation_id)
+            ).fetchone()
+            if not row:
+                raise Denied("operation_not_found")
+            if row["status"] == status:
+                return self._receipt(row, False)
+            if row["status"] == "completed":
+                raise Denied("invalid_transition")
+            db.execute("UPDATE action_operations SET status=? WHERE workspace=? AND operation_id=?",
+                       (status, workspace, operation_id))
+            self._event(db, workspace, status, grant_id=row["grant_id"], operation_id=operation_id)
+            return {"operation_id": operation_id, "status": status, "fresh": False}
+
+    def revoke(self, workspace, grant_id):
+        with self._transaction(workspace, "revoke") as db:
+            _id(grant_id)
+            row = db.execute(
+                "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
+            ).fetchone()
+            if not row:
+                raise Denied("grant_not_found")
+            if not row["revoked"]:
+                db.execute("UPDATE action_grants SET revoked=1 WHERE workspace=? AND grant_id=?", (workspace, grant_id))
+                self._event(db, workspace, "grant_revoked", grant_id=grant_id)
+            result = self._public_grant(row)
+            result["revoked"] = 1
+            return result
+
+    def overview(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                grants = [self._public_grant(row) for row in db.execute(
+                    "SELECT * FROM action_grants WHERE workspace=? ORDER BY created_at DESC,rowid DESC", (workspace,)
+                )]
+                events = [dict(row) for row in db.execute(
+                    "SELECT * FROM action_events WHERE workspace=? ORDER BY seq DESC LIMIT 100", (workspace,)
+                )]
+                unresolved = [dict(row) for row in db.execute(
+                    "SELECT * FROM action_operations WHERE workspace=? AND status IN ('pending','unknown') ORDER BY created_at DESC,rowid DESC",
+                    (workspace,),
+                )]
+                return {"grants": grants, "events": events, "unresolved": unresolved}
+            finally:
+                db.rollback()

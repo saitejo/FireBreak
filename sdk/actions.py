@@ -1,0 +1,99 @@
+"""Role-separated clients for customer-configured Firebreak actions."""
+import json
+import re
+import time
+
+from .refunds import GatewayError, _Client, _identifier
+
+
+class UncertainAction(GatewayError):
+    """The gateway outcome is unclear. Reconcile using the original request ID."""
+
+
+def _tool(value):
+    if (not isinstance(value, str) or len(value) > 128
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)*", value)):
+        raise ValueError("Invalid tool name")
+    return value
+
+
+def _arguments(value):
+    def check(item, depth):
+        if isinstance(item, (dict, list)) and depth > 16:
+            raise ValueError
+        if isinstance(item, dict):
+            if any(not isinstance(key, str) for key in item):
+                raise ValueError
+            for child in item.values():
+                check(child, depth + 1)
+        elif isinstance(item, list):
+            for child in item:
+                check(child, depth + 1)
+        elif type(item) is int:
+            if abs(item) > 2**53 - 1:
+                raise ValueError
+        elif item is not None and type(item) not in (str, bool):
+            raise ValueError
+
+    if not isinstance(value, dict):
+        raise ValueError("Expected JSON object arguments")
+    try:
+        check(value, 1)
+        json.dumps(value, allow_nan=False)
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError("Expected JSON object arguments") from None
+    return value
+
+
+def _positive(value):
+    if type(value) is not int or not 0 < value <= 2**63 - 1:
+        raise ValueError("Expected positive integer")
+    return value
+
+
+class ActionIssuerClient(_Client):
+    """Trusted backend only. Independently approve the exact tool arguments."""
+
+    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls):
+        if type(max_calls) is not int or not 1 <= max_calls <= 1000:
+            raise ValueError("Invalid max_calls")
+        now = int(time.time())
+        if type(expires_at) is not int or not now < expires_at <= now + 86400:
+            raise ValueError("Invalid expiry")
+        body = dict(grant_id=_identifier(grant_id), agent=_identifier(agent),
+                    run_id=_identifier(run_id), tool=_tool(tool), arguments=_arguments(arguments),
+                    expires_at=_positive(expires_at), max_calls=_positive(max_calls))
+        result = self._post("/v1/action-grants", body)
+        public = {k: v for k, v in body.items() if k != "arguments"}
+        if any(type(result.get(k)) is not type(v) or result[k] != v for k, v in public.items()):
+            raise GatewayError("Invalid action grant response")
+        if "revoked" in result and (type(result["revoked"]) not in (bool, int) or result["revoked"] not in (0, 1)):
+            raise GatewayError("Invalid action grant response")
+        if "used_calls" in result and (type(result["used_calls"]) is not int or not 0 <= result["used_calls"] <= max_calls):
+            raise GatewayError("Invalid action grant response")
+        return {**public, **{k: result[k] for k in ("revoked", "used_calls") if k in result}}
+
+
+class ActionAgentClient(_Client):
+    """Agent-scoped credential only. Preserve request IDs across restarts."""
+
+    def execute(self, *, run_id, grant_id, request_id, tool, arguments):
+        body = dict(run_id=_identifier(run_id), grant_id=_identifier(grant_id),
+                    request_id=_identifier(request_id), tool=_tool(tool), arguments=_arguments(arguments))
+        try:
+            result = self._post("/v1/actions", body)
+        except GatewayError as exc:
+            raise UncertainAction(str(exc)) from None
+        try:
+            _identifier(result.get("operation_id"))
+        except ValueError:
+            raise UncertainAction("Invalid action response") from None
+        status = result.get("status")
+        if status in ("pending", "unknown"):
+            raise UncertainAction("Action requires operator reconciliation")
+        if status != "completed" or type(result.get("fresh")) is not bool:
+            raise UncertainAction("Invalid action response")
+        if (result["fresh"] and "result" not in result
+                or "result" in result and not isinstance(result["result"], dict)):
+            raise UncertainAction("Invalid action result")
+        return {k: result[k] for k in ("operation_id", "status", "fresh", "result") if k in result}

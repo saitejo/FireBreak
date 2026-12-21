@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && groupadd --gid 10001 firebreak \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin firebreak \
     && mkdir -p /data && chown 10001:10001 /data && chmod 0700 /data
-COPY backend/__init__.py backend/gateway.py backend/ledger.py backend/security.py backend/refunds.py backend/intake.py backend/
+COPY backend/__init__.py backend/gateway.py backend/ledger.py backend/security.py backend/refunds.py backend/intake.py backend/actions.py backend/tool_router.py backend/
 COPY backend/operator/ backend/operator/
 COPY --from=web /web/dist/ frontend/dist/
 USER 10001:10001
