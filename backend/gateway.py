@@ -1,0 +1,279 @@
+"""Firebreak 4. Single-customer deployment with physically separate website and gateway modes."""
+
+import hmac
+import json
+import os
+import re
+import sqlite3
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.intake import Inbox
+from backend.ledger import Denied, Ledger
+from backend.refunds import StripeRefunds
+from backend.security import HardeningMiddleware, limit
+
+STATIC = Path(__file__).parent / "operator"
+WEB = STATIC.parents[1] / "frontend" / "dist"
+ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
+Identifier = Annotated[str, Field(pattern=ID_PATTERN)]
+Cents = Annotated[int, Field(gt=0, le=99_999_999)]
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Grant(Payload):
+    grant_id: Identifier
+    agent: Identifier
+    charge: str = Field(pattern=r"^ch_[a-zA-Z0-9]{1,120}$")
+    limit_cents: Cents
+    expires_at: int
+
+
+class Refund(Payload):
+    grant_id: Identifier
+    request_id: Identifier
+    amount_cents: Cents
+
+
+class Receipt(Payload):
+    refund_id: str = Field(pattern=r"^re_[a-zA-Z0-9]{1,120}$")
+
+
+class Pilot(Payload):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    email: str = Field(max_length=254, pattern=r"^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$")
+    company: str = Field(min_length=1, max_length=100)
+    workflow: str = Field(min_length=10, max_length=1000)
+
+
+def _tokens(values):
+    if (any(not isinstance(t, str) or not re.fullmatch(r"[!-~]{32,256}", t) for t in values)
+            or len(set(values)) != len(values)):
+        raise RuntimeError("Use distinct, random credentials of at least 32 ASCII characters")
+
+
+def _authorize(request: Request, tokens):
+    provided = request.headers.getlist("authorization")
+    if len(provided) == 1:
+        for role, token in tokens.items():
+            if hmac.compare_digest(provided[0].encode(), ("Bearer " + token).encode()):
+                return role
+    raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Bearer"})
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate fields")
+    return result
+
+
+def create_app(env=None, *, transport=None):
+    env = os.environ if env is None else env
+    mode = env.get("FB_MODE", "site")
+    workspace = env.get("FB_WORKSPACE", "")
+    operator = env.get("FB_OPERATOR_TOKEN", "")
+    issuer = env.get("FB_ISSUER_TOKEN", "")
+    key = env.get("FB_STRIPE_KEY", "")
+    inbox_key = env.get("FB_INBOX_TOKEN", "")
+    agents = {}
+    daily = 0
+    if mode == "gateway":
+        agents = json.loads(env.get("FB_AGENTS", "{}"), object_pairs_hook=_unique)
+        if (not isinstance(agents, dict) or not agents or len(agents) > 100
+                or not all(re.fullmatch(ID_PATTERN, name) for name in agents)
+                or not re.fullmatch(ID_PATTERN, workspace)):
+            raise RuntimeError("Configure FB_WORKSPACE and FB_AGENTS")
+        daily = int(env.get("FB_DAILY_LIMIT_CENTS", "0"))
+        if not 0 < daily <= 99_999_999:
+            raise RuntimeError("Set FB_DAILY_LIMIT_CENTS between 1 and 99999999")
+        if not re.fullmatch(r"[sr]k_(test|live)_[A-Za-z0-9]{16,}", key):
+            raise RuntimeError("Configure a Stripe key")
+        if "_live_" in key and env.get("FB_ALLOW_LIVE") != "yes":
+            raise RuntimeError("Live payments are disabled")
+        _tokens([operator, issuer, *agents.values()])
+        if key in [issuer, operator, *agents.values()] or inbox_key:
+            raise RuntimeError("Keep website and gateway credentials separate")
+    elif mode == "site":
+        if key or operator or issuer or env.get("FB_AGENTS"):
+            raise RuntimeError("Never configure gateway credentials on the public site")
+        if inbox_key:
+            _tokens([inbox_key])
+    else:
+        raise RuntimeError("FB_MODE must be site or gateway")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        root = Path(env.get("DATA_DIR", "./data"))
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if mode == "site":
+            if inbox_key:
+                app.state.inbox = Inbox(root / "pilots.db")
+            yield
+        else:
+            app.state.ledger = Ledger(str(root / "refunds.db"))
+            app.state.stripe = StripeRefunds(key, transport=transport)
+            try:
+                yield
+            finally:
+                app.state.stripe.close()
+
+    app = FastAPI(title="Firebreak", version="4.0.0", lifespan=lifespan, docs_url=None,
+                  redoc_url=None, openapi_url="/openapi.json" if mode == "gateway" else None)
+
+    @app.middleware("http")
+    async def validate(request, call_next):
+        if request.method == "POST":
+            if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+                return JSONResponse({"detail": "expected_json"}, 415)
+            raw = bytearray()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 8192:
+                    return JSONResponse({"detail": "body_too_large"}, 413)
+                raw.extend(chunk)
+            try:
+                obj = json.loads(raw.decode(), object_pairs_hook=_unique)
+                if not isinstance(obj, dict):
+                    raise ValueError
+                json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+            except (ValueError, RecursionError):
+                return JSONResponse({"detail": "invalid_json"}, 400)
+            # Starlette's cached request wrapper passes the bounded bytes to the router.
+            request._body = bytes(raw)
+        response = await call_next(request)
+        if request.url.path.startswith("/v1/") or request.url.path == "/console":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.add_middleware(HardeningMiddleware)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        return JSONResponse({"detail": "invalid_request"}, 422)
+
+    @app.exception_handler(sqlite3.Error)
+    async def unavailable(request, exc):
+        return JSONResponse({"detail": "storage_unavailable"}, 503)
+
+    @app.exception_handler(Denied)
+    async def denied(request, exc):
+        reason = "grant_unavailable" if exc.reason in ("agent_mismatch", "grant_not_found") else exc.reason
+        return JSONResponse({"detail": reason}, 409 if reason.endswith("conflict") else 403)
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "mode": mode}
+
+    @app.get("/guide")
+    def guide():
+        return FileResponse(STATIC / "guide.html")
+
+    @app.get("/console")
+    def console():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/operator", StaticFiles(directory=STATIC), name="operator")
+    if mode == "site":
+        @app.get("/")
+        def site():
+            if not (WEB / "index.html").is_file():
+                raise HTTPException(503, "build_frontend_first")
+            return FileResponse(WEB / "index.html")
+
+        if (WEB / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+        @app.get("/firebreak.svg")
+        def favicon():
+            return FileResponse(WEB / "firebreak.svg")
+
+        def sales(request: Request):
+            if not inbox_key:
+                raise HTTPException(503, "inbox_disabled")
+            _authorize(request, {"sales": inbox_key})
+
+        @app.post("/v1/pilots", status_code=201, dependencies=[Depends(limit("pilot", 5, 600))])
+        def pilot(body: Pilot):
+            if not inbox_key:
+                raise HTTPException(503, "inbox_disabled")
+            return {"reference": app.state.inbox.add(**body.model_dump())}
+
+        @app.get("/v1/pilots", dependencies=[Depends(sales)])
+        def applications():
+            return app.state.inbox.recent()
+
+        @app.delete("/v1/pilots/{reference}", dependencies=[Depends(sales)])
+        def forget(reference: Identifier):
+            if not app.state.inbox.remove(reference):
+                raise HTTPException(404, "unknown_reference")
+            return {"deleted": True}
+
+        return app
+
+    @app.get("/")
+    def home():
+        return FileResponse(STATIC / "index.html")
+
+    def trusted(request: Request):
+        _authorize(request, {"issuer": issuer})
+
+    def reviewer(request: Request):
+        _authorize(request, {"operator": operator})
+
+    def worker(request: Request):
+        return _authorize(request, agents)
+
+    @app.post("/v1/grants", dependencies=[Depends(trusted)])
+    def issue(body: Grant):
+        now = int(time.time())
+        if body.agent not in agents or not now < body.expires_at <= now + 86400:
+            raise HTTPException(422, "unknown_agent_or_invalid_expiry")
+        return app.state.ledger.issue(workspace, **body.model_dump())
+
+    @app.delete("/v1/grants/{grant_id}", dependencies=[Depends(reviewer)])
+    def revoke(grant_id: Identifier):
+        return app.state.ledger.revoke(workspace, grant_id)
+
+    @app.post("/v1/refunds")
+    def refund(body: Refund, agent: Annotated[str, Depends(worker)]):
+        ledger = app.state.ledger
+        op = ledger.reserve(workspace, agent, daily_limit_cents=daily, **body.model_dump())
+        if op["fresh"]:
+            status, receipt = app.state.stripe.submit(op)
+            op = ledger.finish(workspace, op["operation_id"], status, receipt)
+        return {field: op[field] for field in ("operation_id", "status", "amount_cents")}
+
+    @app.get("/v1/overview", dependencies=[Depends(reviewer)])
+    def overview():
+        ledger = app.state.ledger
+        return {"workspace": workspace, "daily_limit_cents": daily, "used_cents": ledger.daily_spent(workspace),
+                "grants": ledger.grants(workspace), "events": ledger.events(workspace),
+                "unresolved": ledger.unresolved(workspace), "live": app.state.stripe.live}
+
+    @app.get("/v1/operations/{operation_id}", dependencies=[Depends(reviewer)])
+    def operation(operation_id: Identifier):
+        return app.state.ledger.operation(workspace, operation_id)
+
+    @app.post("/v1/operations/{operation_id}/reconcile", dependencies=[Depends(reviewer)])
+    def reconcile(operation_id: Identifier, body: Receipt):
+        ledger = app.state.ledger
+        op = ledger.operation(workspace, operation_id)
+        if not app.state.stripe.verify(op, body.refund_id):
+            raise HTTPException(409, "unverified_receipt")
+        return ledger.finish(workspace, operation_id, "submitted", body.refund_id)
+
+    return app
+
+
+app = create_app()
