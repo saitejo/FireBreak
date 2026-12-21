@@ -43,8 +43,9 @@ class LedgerTests(unittest.TestCase):
         op = self.reserve("one", 700)["operation_id"]
         self.ledger.finish("ws", op, "unknown")
         self.denied("grant_limit", self.reserve, "two", 301)
-        self.ledger.finish("ws", op, "declined")
-        self.reserve("two", 1000)
+        self.denied("invalid_transition", self.ledger.finish, "ws", op, "declined")
+        self.ledger.finish("ws", op, "submitted", "re_receipt")
+        self.reserve("two", 300)
         self.denied("invalid_transition", self.ledger.finish, "ws", op, "submitted", "re_123")
 
     def test_submitted_is_terminal_and_provider_id_persists(self):
@@ -130,7 +131,6 @@ class LedgerTests(unittest.TestCase):
     def test_counters_and_migration(self):
         first = self.reserve("one", 300)["operation_id"]
         second = self.reserve("two", 200)["operation_id"]
-        self.ledger.finish("ws", first, "unknown")
         self.assertEqual(self.ledger.daily_spent("ws"), 500)
         self.ledger.finish("ws", first, "declined")
         self.ledger.finish("ws", first, "declined")
@@ -141,6 +141,7 @@ class LedgerTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("DELETE FROM refund_grant_spend")
             db.execute("DELETE FROM refund_day_spend")
+            db.execute("DELETE FROM refund_outstanding")
             db.execute("DELETE FROM refund_migrations")
         migrated = Ledger(self.path)
         self.assertEqual(migrated.daily_spent("ws"), 200)

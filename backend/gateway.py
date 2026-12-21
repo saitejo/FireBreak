@@ -88,7 +88,7 @@ def create_app(env=None, *, transport=None):
     key = env.get("FB_STRIPE_KEY", "")
     inbox_key = env.get("FB_INBOX_TOKEN", "")
     agents = {}
-    daily = 0
+    daily = unresolved_limit = 0
     if mode == "gateway":
         agents = json.loads(env.get("FB_AGENTS", "{}"), object_pairs_hook=_unique)
         if (not isinstance(agents, dict) or not agents or len(agents) > 100
@@ -96,6 +96,9 @@ def create_app(env=None, *, transport=None):
                 or not re.fullmatch(ID_PATTERN, workspace)):
             raise RuntimeError("Configure FB_WORKSPACE and FB_AGENTS")
         daily = int(env.get("FB_DAILY_LIMIT_CENTS", "0"))
+        unresolved_limit = int(env.get("FB_UNRESOLVED_LIMIT_CENTS", str(daily)))
+        if not 0 < unresolved_limit <= 99_999_999:
+            raise RuntimeError("Invalid FB_UNRESOLVED_LIMIT_CENTS")
         if not 0 < daily <= 99_999_999:
             raise RuntimeError("Set FB_DAILY_LIMIT_CENTS between 1 and 99999999")
         if not re.fullmatch(r"[sr]k_(test|live)_[A-Za-z0-9]{16,}", key):
@@ -122,7 +125,7 @@ def create_app(env=None, *, transport=None):
                 app.state.inbox = Inbox(root / "pilots.db")
             yield
         else:
-            app.state.ledger = Ledger(str(root / "refunds.db"))
+            app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit)
             app.state.stripe = StripeRefunds(key, transport=transport)
             try:
                 yield
@@ -258,6 +261,7 @@ def create_app(env=None, *, transport=None):
     def overview():
         ledger = app.state.ledger
         return {"workspace": workspace, "daily_limit_cents": daily, "used_cents": ledger.daily_spent(workspace),
+                "outstanding_cents": ledger.outstanding(workspace), "unresolved_limit_cents": unresolved_limit,
                 "grants": ledger.grants(workspace), "events": ledger.events(workspace),
                 "unresolved": ledger.unresolved(workspace), "live": app.state.stripe.live}
 

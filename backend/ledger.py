@@ -58,12 +58,16 @@ CREATE TABLE IF NOT EXISTS refund_day_spend (
  workspace TEXT NOT NULL, day INTEGER NOT NULL, cents INTEGER NOT NULL,
  PRIMARY KEY(workspace, day)
 );
+CREATE TABLE IF NOT EXISTS refund_outstanding (
+ workspace TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK (cents >= 0)
+);
 CREATE TABLE IF NOT EXISTS refund_migrations (name TEXT PRIMARY KEY);
 """
 
 
 class Ledger:
-    def __init__(self, path):
+    def __init__(self, path, *, unresolved_limit=None):
+        self.unresolved_limit = None if unresolved_limit is None else _positive(unresolved_limit)
         self.path = path
         with self._connection() as db:
             db.executescript(_SCHEMA)
@@ -77,6 +81,9 @@ class Ledger:
                     db.execute("INSERT INTO refund_grant_spend SELECT workspace,grant_id,SUM(amount_cents) FROM refund_operations WHERE status!='declined' GROUP BY workspace,grant_id")
                     db.execute("INSERT INTO refund_day_spend SELECT workspace,day,SUM(amount_cents) FROM refund_operations WHERE status!='declined' GROUP BY workspace,day")
                     db.execute("INSERT INTO refund_migrations VALUES('spend_v1')")
+                if not db.execute("SELECT 1 FROM refund_migrations WHERE name='outstanding_v1'").fetchone():
+                    db.execute("INSERT INTO refund_outstanding SELECT workspace,SUM(amount_cents) FROM refund_operations WHERE status IN ('pending','unknown') GROUP BY workspace")
+                    db.execute("INSERT INTO refund_migrations VALUES('outstanding_v1')")
                 db.commit()
             except BaseException:
                 db.rollback()
@@ -202,6 +209,10 @@ class Ledger:
             used_day = used_day[0] if used_day else 0
             if amount_cents > daily_limit_cents - used_day:
                 raise Denied("daily_limit")
+            if self.unresolved_limit is not None:
+                outstanding = db.execute("SELECT cents FROM refund_outstanding WHERE workspace=?", (workspace,)).fetchone()
+                if amount_cents > self.unresolved_limit - (outstanding[0] if outstanding else 0):
+                    raise Denied("unresolved_limit")
             operation_id = secrets.token_hex(24)
             db.execute(
                 "INSERT INTO refund_operations(operation_id,workspace,agent,grant_id,request_id,charge,amount_cents,day,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -215,7 +226,9 @@ class Ledger:
                 "INSERT INTO refund_day_spend VALUES(?,?,?) ON CONFLICT(workspace,day) DO UPDATE SET cents=cents+excluded.cents",
                 (workspace, day, amount_cents),
             )
-            self._event(db, workspace, "reserved", operation_id=operation_id)
+            db.execute("INSERT INTO refund_outstanding VALUES(?,?) ON CONFLICT(workspace) DO UPDATE SET cents=cents+excluded.cents",
+                       (workspace, amount_cents))
+            self._event(db, workspace, "reserved", operation_id=operation_id, grant_id=grant_id, agent=agent)
             return self._reservation({"status": "pending", "charge": grant["charge"],
                                       "amount_cents": amount_cents, "operation_id": operation_id,
                                       "provider_id": None}, True)
@@ -234,12 +247,18 @@ class Ledger:
                 raise Denied("operation_not_found")
             if row["status"] == status and row["provider_id"] == provider_id:
                 return dict(row)
-            if row["status"] not in ("pending", "unknown"):
+            if (row["status"] not in ("pending", "unknown")
+                    or (row["status"] == "unknown" and status != "submitted")
+                    or (status == "submitted") != bool(provider_id)):
                 raise Denied("invalid_transition")
             db.execute(
                 "UPDATE refund_operations SET status=?,provider_id=? WHERE workspace=? AND operation_id=?",
                 (status, provider_id, workspace, operation_id),
             )
+            if status in ("submitted", "declined"):
+                if db.execute("UPDATE refund_outstanding SET cents=cents-? WHERE workspace=?",
+                              (row["amount_cents"], workspace)).rowcount != 1:
+                    raise sqlite3.IntegrityError("missing outstanding balance")
             if status == "declined":
                 db.execute(
                     "UPDATE refund_grant_spend SET cents=cents-? WHERE workspace=? AND grant_id=?",
@@ -249,7 +268,8 @@ class Ledger:
                     "UPDATE refund_day_spend SET cents=cents-? WHERE workspace=? AND day=?",
                     (row["amount_cents"], workspace, row["day"]),
                 )
-            self._event(db, workspace, status, operation_id=operation_id)
+            self._event(db, workspace, status, operation_id=operation_id,
+                        grant_id=row["grant_id"], agent=row["agent"])
             return dict(db.execute(
                 "SELECT * FROM refund_operations WHERE workspace=? AND operation_id=?", (workspace, operation_id)
             ).fetchone())
@@ -295,4 +315,10 @@ class Ledger:
                 "SELECT cents FROM refund_day_spend WHERE workspace=? AND day=?",
                 (workspace, int(time.time()) // 86400),
             ).fetchone()
+            return row[0] if row else 0
+
+    def outstanding(self, workspace):
+        _identifier(workspace)
+        with self._connection() as db:
+            row = db.execute("SELECT cents FROM refund_outstanding WHERE workspace=?", (workspace,)).fetchone()
             return row[0] if row else 0
