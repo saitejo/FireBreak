@@ -761,6 +761,69 @@ def _install_policy_epochs(db, signing_key, key_ring=None):
                 cur = by_key[(ws, cur)][link]
 
 
+def _install_runtime_os(db):
+    """Additive runtime-OS persistence tables. Never alters legacy tables or triggers."""
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS runtime_profiles (
+            workspace TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            profile_json TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (workspace, profile_id)
+        );
+        CREATE TABLE IF NOT EXISTS runtime_profile_history (
+            workspace TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            profile_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (workspace, profile_id, model_version)
+        );
+        CREATE TABLE IF NOT EXISTS runtime_proposals (
+            workspace TEXT NOT NULL,
+            proposal_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            approved_by TEXT,
+            approved_at INTEGER,
+            PRIMARY KEY (workspace, proposal_id)
+        );
+        CREATE TABLE IF NOT EXISTS runtime_memories (
+            workspace TEXT NOT NULL,
+            memory_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            source_channel TEXT NOT NULL,
+            content TEXT NOT NULL,
+            policy_epoch INTEGER NOT NULL,
+            provenance_hash TEXT NOT NULL,
+            signature TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            promoted_by TEXT,
+            promoted_at INTEGER,
+            PRIMARY KEY (workspace, memory_id)
+        );
+        CREATE TABLE IF NOT EXISTS runtime_hard_negatives (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            prompt_text TEXT NOT NULL,
+            trigger_reason TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            consumed INTEGER NOT NULL DEFAULT 0
+        );
+    """)
+
+
 def _close_owned(pid, db):
     if os.getpid() == pid:
         db.close()
@@ -858,6 +921,7 @@ class ActionLedger:
                 _install_delegation(db)
                 _install_policy_epochs(db, self._policy_key, self._key_ring)
                 _install_writer_fence(db)
+                _install_runtime_os(db)
                 if require_intent:
                     db.execute("INSERT OR IGNORE INTO action_policy VALUES('require_intent')")
                 db.commit()
@@ -1582,6 +1646,423 @@ class ActionLedger:
                 }
             finally:
                 db.rollback()
+
+    # ------------------------------------------------------------------
+    # Additive Runtime OS persistence & unified audit hooks (Task 6a)
+    # ------------------------------------------------------------------
+
+    def _memory_signature(self, workspace, memory_id, run_id, session_id, source_channel, policy_epoch, provenance_hash):
+        canonical = json.dumps(
+            [workspace, memory_id, run_id, session_id, source_channel, policy_epoch, provenance_hash],
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        return hmac.new(self._policy_key, canonical, hashlib.sha256).hexdigest()
+
+    def save_runtime_profile(self, workspace, profile_id, name, mode, profile_dict):
+        if mode not in ("shadow", "enforce", "monitor"):
+            raise Denied("invalid_input")
+        if type(name) is not str or not name.strip() or type(profile_dict) is not dict:
+            raise Denied("invalid_input")
+        with self._transaction(workspace, "runtime_profile_save") as db:
+            _id(profile_id)
+            now = int(time.time())
+            model_version = str(profile_dict.get("model_version") or "ingress-v1")
+            payload = json.dumps(profile_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            db.execute(
+                """INSERT INTO runtime_profiles(workspace,profile_id,name,mode,profile_json,model_version,updated_at)
+                   VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(workspace,profile_id) DO UPDATE SET
+                     name=excluded.name, mode=excluded.mode, profile_json=excluded.profile_json,
+                     model_version=excluded.model_version, updated_at=excluded.updated_at""",
+                (workspace, profile_id, name.strip(), mode, payload, model_version, now),
+            )
+            db.execute(
+                """INSERT INTO runtime_profile_history(workspace,profile_id,model_version,profile_json,created_at)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(workspace,profile_id,model_version) DO UPDATE SET
+                     profile_json=excluded.profile_json, created_at=excluded.created_at""",
+                (workspace, profile_id, model_version, payload, now),
+            )
+            self._event(db, workspace, "runtime_profile_saved", gate_decision=f"profile={profile_id},ver={model_version},mode={mode}")
+            return {
+                "workspace": workspace,
+                "profile_id": profile_id,
+                "name": name.strip(),
+                "mode": mode,
+                "model_version": model_version,
+                "profile": profile_dict,
+                "updated_at": now,
+            }
+
+    def get_runtime_profile(self, workspace, profile_id):
+        _id(workspace)
+        _id(profile_id)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                row = db.execute(
+                    "SELECT * FROM runtime_profiles WHERE workspace=? AND profile_id=?",
+                    (workspace, profile_id),
+                ).fetchone()
+                if not row:
+                    return None
+                return {
+                    "workspace": row["workspace"],
+                    "profile_id": row["profile_id"],
+                    "name": row["name"],
+                    "mode": row["mode"],
+                    "model_version": row["model_version"],
+                    "profile": json.loads(row["profile_json"]),
+                    "updated_at": row["updated_at"],
+                }
+            finally:
+                db.rollback()
+
+    def list_runtime_profiles(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                rows = db.execute(
+                    "SELECT * FROM runtime_profiles WHERE workspace=? ORDER BY updated_at DESC, profile_id ASC",
+                    (workspace,),
+                ).fetchall()
+                return [
+                    {
+                        "workspace": row["workspace"],
+                        "profile_id": row["profile_id"],
+                        "name": row["name"],
+                        "mode": row["mode"],
+                        "model_version": row["model_version"],
+                        "profile": json.loads(row["profile_json"]),
+                        "updated_at": row["updated_at"],
+                    }
+                    for row in rows
+                ]
+            finally:
+                db.rollback()
+
+    def rollback_runtime_profile(self, workspace, profile_id, target_version):
+        with self._transaction(workspace, "runtime_profile_rollback") as db:
+            _id(profile_id)
+            hist = db.execute(
+                """SELECT profile_json FROM runtime_profile_history
+                   WHERE workspace=? AND profile_id=? AND model_version=?""",
+                (workspace, profile_id, str(target_version)),
+            ).fetchone()
+            if not hist:
+                raise Denied("profile_version_not_found")
+            cur = db.execute(
+                "SELECT name, mode FROM runtime_profiles WHERE workspace=? AND profile_id=?",
+                (workspace, profile_id),
+            ).fetchone()
+            if not cur:
+                raise Denied("profile_not_found")
+            now = int(time.time())
+            db.execute(
+                """UPDATE runtime_profiles SET profile_json=?, model_version=?, updated_at=?
+                   WHERE workspace=? AND profile_id=?""",
+                (hist["profile_json"], str(target_version), now, workspace, profile_id),
+            )
+            self._event(db, workspace, "runtime_profile_rolled_back", gate_decision=f"profile={profile_id},ver={target_version}")
+            return {
+                "workspace": workspace,
+                "profile_id": profile_id,
+                "name": cur["name"],
+                "mode": cur["mode"],
+                "model_version": str(target_version),
+                "profile": json.loads(hist["profile_json"]),
+                "updated_at": now,
+            }
+
+    def add_runtime_proposal(self, workspace, proposal_id, profile_id, kind, summary, payload):
+        if type(kind) is not str or not kind.strip() or type(summary) is not str or type(payload) is not dict:
+            raise Denied("invalid_input")
+        with self._transaction(workspace, "runtime_proposal_add") as db:
+            _id(proposal_id)
+            _id(profile_id)
+            now = int(time.time())
+            encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            existing = db.execute(
+                "SELECT * FROM runtime_proposals WHERE workspace=? AND proposal_id=?",
+                (workspace, proposal_id),
+            ).fetchone()
+            if existing:
+                if (existing["profile_id"], existing["kind"], existing["payload_json"]) != (profile_id, kind, encoded):
+                    raise Denied("proposal_conflict")
+                return {
+                    "workspace": existing["workspace"],
+                    "proposal_id": existing["proposal_id"],
+                    "profile_id": existing["profile_id"],
+                    "kind": existing["kind"],
+                    "summary": existing["summary"],
+                    "payload": json.loads(existing["payload_json"]),
+                    "status": existing["status"],
+                    "created_at": existing["created_at"],
+                    "approved_by": existing["approved_by"],
+                    "approved_at": existing["approved_at"],
+                }
+            db.execute(
+                """INSERT INTO runtime_proposals(workspace,proposal_id,profile_id,kind,summary,payload_json,status,created_at)
+                   VALUES(?,?,?,?,?,?,'pending',?)""",
+                (workspace, proposal_id, profile_id, kind, summary, encoded, now),
+            )
+            self._event(db, workspace, "runtime_proposal_created", gate_decision=f"proposal={proposal_id},kind={kind}")
+            return {
+                "workspace": workspace,
+                "proposal_id": proposal_id,
+                "profile_id": profile_id,
+                "kind": kind,
+                "summary": summary,
+                "payload": payload,
+                "status": "pending",
+                "created_at": now,
+                "approved_by": None,
+                "approved_at": None,
+            }
+
+    def list_runtime_proposals(self, workspace, status=None):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                if status is None:
+                    rows = db.execute(
+                        "SELECT * FROM runtime_proposals WHERE workspace=? ORDER BY created_at DESC, proposal_id ASC",
+                        (workspace,),
+                    ).fetchall()
+                else:
+                    rows = db.execute(
+                        "SELECT * FROM runtime_proposals WHERE workspace=? AND status=? ORDER BY created_at DESC, proposal_id ASC",
+                        (workspace, str(status)),
+                    ).fetchall()
+                return [
+                    {
+                        "workspace": row["workspace"],
+                        "proposal_id": row["proposal_id"],
+                        "profile_id": row["profile_id"],
+                        "kind": row["kind"],
+                        "summary": row["summary"],
+                        "payload": json.loads(row["payload_json"]),
+                        "status": row["status"],
+                        "created_at": row["created_at"],
+                        "approved_by": row["approved_by"],
+                        "approved_at": row["approved_at"],
+                    }
+                    for row in rows
+                ]
+            finally:
+                db.rollback()
+
+    def approve_runtime_proposal(self, workspace, proposal_id, approver="operator"):
+        with self._transaction(workspace, "runtime_proposal_approve") as db:
+            _id(proposal_id)
+            _id(approver)
+            row = db.execute(
+                "SELECT * FROM runtime_proposals WHERE workspace=? AND proposal_id=?",
+                (workspace, proposal_id),
+            ).fetchone()
+            if not row:
+                raise Denied("proposal_not_found")
+            now = int(time.time())
+            db.execute(
+                "UPDATE runtime_proposals SET status='approved', approved_by=?, approved_at=? WHERE workspace=? AND proposal_id=?",
+                (approver, now, workspace, proposal_id),
+            )
+            self._event(db, workspace, "runtime_proposal_approved", gate_decision=f"proposal={proposal_id},approver={approver}")
+            return {
+                "workspace": workspace,
+                "proposal_id": proposal_id,
+                "profile_id": row["profile_id"],
+                "kind": row["kind"],
+                "summary": row["summary"],
+                "payload": json.loads(row["payload_json"]),
+                "status": "approved",
+                "created_at": row["created_at"],
+                "approved_by": approver,
+                "approved_at": now,
+            }
+
+    def propose_runtime_memory(self, workspace, memory_id, run_id, session_id, source_channel, content, quarantine=True):
+        if type(source_channel) is not str or not source_channel.strip() or type(content) is not str:
+            raise Denied("invalid_input")
+        with self._transaction(workspace, "runtime_memory_propose") as db:
+            _id(memory_id)
+            _id(run_id)
+            _id(session_id)
+            prov_hash = hashlib.sha256(
+                json.dumps([run_id, session_id, source_channel, content], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            existing = db.execute(
+                "SELECT * FROM runtime_memories WHERE workspace=? AND memory_id=?",
+                (workspace, memory_id),
+            ).fetchone()
+            if existing:
+                if existing["content"] != content or existing["source_channel"] != source_channel:
+                    raise Denied("memory_conflict")
+                return dict(existing)
+            epoch = self._current_epoch(db, workspace)
+            sig = self._memory_signature(workspace, memory_id, run_id, session_id, source_channel, epoch, prov_hash)
+            status = "quarantined" if quarantine else "active"
+            now = int(time.time())
+            db.execute(
+                """INSERT INTO runtime_memories(workspace,memory_id,run_id,session_id,source_channel,content,policy_epoch,provenance_hash,signature,status,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (workspace, memory_id, run_id, session_id, source_channel, content, epoch, prov_hash, sig, status, now),
+            )
+            self._event(
+                db, workspace, "runtime_memory_quarantined" if quarantine else "runtime_memory_saved",
+                run_id=run_id, policy_epoch=epoch, gate_decision=f"memory={memory_id},status={status}",
+            )
+            return dict(
+                db.execute(
+                    "SELECT * FROM runtime_memories WHERE workspace=? AND memory_id=?",
+                    (workspace, memory_id),
+                ).fetchone()
+            )
+
+    def list_runtime_memories(self, workspace, status=None):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                if status is None:
+                    rows = db.execute(
+                        "SELECT * FROM runtime_memories WHERE workspace=? ORDER BY created_at DESC, memory_id ASC",
+                        (workspace,),
+                    ).fetchall()
+                else:
+                    rows = db.execute(
+                        "SELECT * FROM runtime_memories WHERE workspace=? AND status=? ORDER BY created_at DESC, memory_id ASC",
+                        (workspace, str(status)),
+                    ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                db.rollback()
+
+    def promote_runtime_memory(self, workspace, memory_id, approver="operator"):
+        with self._transaction(workspace, "runtime_memory_promote") as db:
+            _id(memory_id)
+            _id(approver)
+            row = db.execute(
+                "SELECT * FROM runtime_memories WHERE workspace=? AND memory_id=?",
+                (workspace, memory_id),
+            ).fetchone()
+            if not row:
+                raise Denied("memory_not_found")
+            expected_sig = self._memory_signature(
+                workspace, row["memory_id"], row["run_id"], row["session_id"],
+                row["source_channel"], row["policy_epoch"], row["provenance_hash"],
+            )
+            if not hmac.compare_digest(expected_sig, row["signature"]):
+                raise Denied("memory_tampered")
+            now = int(time.time())
+            db.execute(
+                "UPDATE runtime_memories SET status='active', promoted_by=?, promoted_at=? WHERE workspace=? AND memory_id=?",
+                (approver, now, workspace, memory_id),
+            )
+            self._event(
+                db, workspace, "runtime_memory_promoted",
+                run_id=row["run_id"], policy_epoch=row["policy_epoch"],
+                gate_decision=f"memory={memory_id},approver={approver}",
+            )
+            return dict(
+                db.execute(
+                    "SELECT * FROM runtime_memories WHERE workspace=? AND memory_id=?",
+                    (workspace, memory_id),
+                ).fetchone()
+            )
+
+    def record_hard_negative(self, workspace, profile_id, run_id, prompt_text, trigger_reason):
+        if type(prompt_text) is not str or type(trigger_reason) is not str:
+            raise Denied("invalid_input")
+        with self._transaction(workspace, "runtime_hard_negative") as db:
+            _id(profile_id)
+            _id(run_id)
+            now = int(time.time())
+            cur = db.execute(
+                """INSERT INTO runtime_hard_negatives(workspace,profile_id,run_id,prompt_text,trigger_reason,created_at,consumed)
+                   VALUES(?,?,?,?,?,?,0)""",
+                (workspace, profile_id, run_id, prompt_text, trigger_reason, now),
+            )
+            self._event(db, workspace, "runtime_hard_negative", run_id=run_id, gate_decision=trigger_reason)
+            return {
+                "id": cur.lastrowid,
+                "workspace": workspace,
+                "profile_id": profile_id,
+                "run_id": run_id,
+                "prompt_text": prompt_text,
+                "trigger_reason": trigger_reason,
+                "created_at": now,
+                "consumed": 0,
+            }
+
+    def list_hard_negatives(self, workspace, profile_id, only_unconsumed=True):
+        _id(workspace)
+        _id(profile_id)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                if only_unconsumed:
+                    rows = db.execute(
+                        """SELECT * FROM runtime_hard_negatives
+                           WHERE workspace=? AND profile_id=? AND consumed=0 ORDER BY id ASC""",
+                        (workspace, profile_id),
+                    ).fetchall()
+                else:
+                    rows = db.execute(
+                        """SELECT * FROM runtime_hard_negatives
+                           WHERE workspace=? AND profile_id=? ORDER BY id ASC""",
+                        (workspace, profile_id),
+                    ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                db.rollback()
+
+    def mark_hard_negatives_consumed(self, workspace, ids):
+        if not ids:
+            return 0
+        with self._transaction(workspace, "runtime_hard_negative_consume") as db:
+            clean_ids = [int(i) for i in ids]
+            placeholders = ",".join("?" for _ in clean_ids)
+            cur = db.execute(
+                f"UPDATE runtime_hard_negatives SET consumed=1 WHERE workspace=? AND id IN ({placeholders})",
+                (workspace, *clean_ids),
+            )
+            return cur.rowcount
+
+    def ensure_runtime_run(self, workspace, run_id, limits=None):
+        """Idempotently ensure a default budget row exists for auto-created proxy runs."""
+        with self._transaction(workspace, "runtime_ensure_run") as db:
+            _id(run_id)
+            existing = self._budget(db, workspace, run_id)
+            if existing is not None:
+                return {"run_id": run_id, "limits": {e: existing[e] for e in EFFECTS}, "created": False}
+            default_limits = limits or {"read": 1000, "private_read": 100, "write": 100, "external": 50}
+            db.execute(
+                """INSERT INTO action_budgets(workspace,run_id,read,private_read,write,external,parent_run_id)
+                   VALUES(?,?,?,?,?,?,NULL)""",
+                (workspace, run_id, *(default_limits[e] for e in EFFECTS)),
+            )
+            self._event(db, workspace, "run_created", run_id=run_id, parent_run_id=None, gate_decision="auto_runtime")
+            return {"run_id": run_id, "limits": dict(default_limits), "created": True}
+
+    def record_runtime_event(self, workspace, run_id, event_type, decision, details_dict=None):
+        """Append a runtime security event to the unified SHA-256 hash-chained ``action_events`` log."""
+        if type(event_type) is not str or not event_type.strip() or type(decision) is not str:
+            raise Denied("invalid_input")
+        with self._transaction(workspace, "runtime_event") as db:
+            _id(run_id)
+            epoch = self._current_epoch(db, workspace)
+            gate = decision
+            if details_dict:
+                extra = json.dumps(details_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                gate = f"{decision}|{extra}"
+            self._event(
+                db, workspace, event_type.strip(), run_id=run_id,
+                policy_epoch=epoch, gate_decision=gate,
+            )
+            return {"workspace": workspace, "run_id": run_id, "event": event_type.strip(), "policy_epoch": epoch}
 
     @staticmethod
     def _reset_proofread_workspace(db, workspace):
