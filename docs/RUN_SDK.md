@@ -1,0 +1,34 @@
+# Run budget SDK
+
+A14 optionally requires a shared exposure budget for each action run. Set `FB_REQUIRE_RUN_BUDGET=yes` on the gateway to require the trusted issuer to create a run before issuing any grant. Configure this mode deliberately. Run caps apply across agents and grants in the same workspace and run. They count gross reservations in each effect class, including unknown outcomes. Replays and reconciliation do not restore capacity.
+
+## Trusted issuer
+
+Create the run from the trusted backend before issuing a grant. Choose limits from your own risk policy. All four integer caps are required, from 0 through 1,000,000. Zero disallows fresh reservations in that dimension. Keep the issuer token out of the agent runtime.
+
+```python
+import os
+from sdk.actions import ActionIssuerClient
+
+limits = {"read": 20, "private_read": 5, "write": 3, "external": 1}
+with ActionIssuerClient(os.environ["FIREBREAK_URL"], os.environ["FIREBREAK_ISSUER_TOKEN"]) as issuer:
+    run = issuer.create_run("run_001", limits)
+    # After independently approving the exact arguments, issue the grant.
+    grant = issuer.issue(
+        grant_id=approved_grant_id,
+        agent="support",
+        run_id=run["run_id"],
+        tool="tickets.update",
+        arguments=approved_arguments,
+        expires_at=approved_expiry,
+        max_calls=1,
+    )
+```
+
+The client posts `{"run_id": ..., "limits": {...}}` to `/v1/action-runs` and requires the same fields and values in the response. Preserve the run ID and limits when recovering from an uncertain creation response. Do not create a new run to evade an exhausted or stopped budget.
+
+## Operator
+
+With the operator credential, `GET /v1/action-runs/{run_id}` returns the run ID, limits, used counters and `stopped_at`. Inspect the counters and outstanding operations before deciding whether to stop the run. `DELETE /v1/action-runs/{run_id}` stops future fresh admissions for the run. It does not cancel actions already dispatched. Receipt reconciliation remains a separate operator workflow.
+
+The agent continues to use `ActionAgentClient.execute` with its own token and the original request ID. Never send issuer or operator credentials to the model. A shared budget does not replace exact-argument grants, private-run approval, or provider idempotency.

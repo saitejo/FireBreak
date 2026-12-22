@@ -54,6 +54,24 @@ def _positive(value):
 class ActionIssuerClient(_Client):
     """Trusted backend only. Independently approve the exact tool arguments."""
 
+    def create_run(self, run_id, limits):
+        """Create an immutable run budget before issuing grants for the run."""
+        effects = {"read", "private_read", "write", "external"}
+        if (type(limits) is not dict or set(limits) != effects
+                or any(type(value) is not int or not 0 <= value <= 1_000_000
+                       for value in limits.values())):
+            raise ValueError("Invalid run limits")
+        body = {"run_id": _identifier(run_id), "limits": dict(limits)}
+        result = self._post("/v1/action-runs", body)
+        returned = result.get("limits")
+        if (set(result) != {"run_id", "limits"} or type(result.get("run_id")) is not str
+                or result["run_id"] != body["run_id"] or type(returned) is not dict
+                or set(returned) != effects
+                or any(type(returned[key]) is not int or returned[key] != body["limits"][key]
+                       for key in effects)):
+            raise GatewayError("Invalid run budget response")
+        return body
+
     def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls):
         if type(max_calls) is not int or not 1 <= max_calls <= 1000:
             raise ValueError("Invalid max_calls")

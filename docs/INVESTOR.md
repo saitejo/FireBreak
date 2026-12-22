@@ -1,79 +1,50 @@
 # Firebreak investor brief
 
-## Thesis
+## Pitch
 
-Support agents can recommend refunds and invoke tools. A mistaken or manipulated action can move money. Firebreak aims to give engineering teams a self-hosted enforcement point for Stripe refunds, with credentials held outside the agent runtime.
+Firebreak gives support engineering teams a self-hosted gateway for authorizing AI tool actions against backend-approved, run-specific grants.
 
-A trusted backend issues charge-specific grants. The gateway validates scope and expiry, enforces cumulative budgets with atomic reservations, records decisions and uses durable idempotency. Provider uncertainty requires reconciliation. Deployment must remove direct agent access to Stripe credentials for the boundary to hold.
+## Initial wedge
 
-## Initial buyer and offer
+Target teams building support agents that read customer records, send messages, edit tickets or share files. The engineering lead is the proposed champion, with security and data owners reviewing the deployment. Qualify teams that control the execution path and have a current authorization or review problem. Refunds remain an optional specialized Stripe integration.
 
-Target B2B software and commerce teams already piloting support agents with refund access. The likely champion is the support engineering lead, with security and payments owners reviewing deployment. Qualify whether the team controls its refund execution path and has enough volume to justify integration.
+A trusted backend approves exact tool arguments and issues an expiring grant bound to an agent and run. The gateway checks the binding and call count, reserves the invocation and calls the configured customer HTTPS handler with isolated credentials. Request IDs support replay handling. Unknown outcomes require reconciliation. The action ledger records decisions and status transitions. Deployment must prevent agents from bypassing the gateway. The system cannot establish whether a trusted issuer made a good decision or guarantee immunity to prompt injection.
 
-Offer a 30-day paid design-partner pilot at $2,500 for one Stripe refund workflow. Price is a hypothesis. Scope integration support, test cases and a final decision review. No signed customers, revenue or production outcomes are claimed here.
+## Offer and business model
 
-## Business model
+Propose a $2,500 paid, 30-day design-partner pilot for one support workflow. Include one handler integration, a threat and bypass review, a test matrix and a final outcome review. The proposed annual subscription is $18,000 per deployment with support. Both prices are hypotheses. Additional workflows require evidence of value and explicit scope. Self-hosting puts deployment, credential management and upgrades partly on the buyer.
 
-Proposed annual subscription for self-hosted software and support after the pilot. Test $18,000 per year per deployment as an initial price hypothesis. Charge separately for additional workflows only after evidence of value. Self-hosting may reduce data exposure while increasing deployment and support costs.
-
-Illustrative bottom-up scenario, not a market estimate or forecast
-
-| Input | Assumption |
-| --- | --- |
-| Qualified accounts reached annually | 200 |
-| Paid pilot conversion | 10% |
-| Pilot to annual conversion | 40% |
-| Annual contract value | $18,000 |
-| New annual contracts | 8 |
-| New annual recurring revenue | $144,000 |
-| Pilot receipts | $50,000 |
-
-The scenario assumes 20 paid pilots and eight annual conversions. Pilot receipts are one-time and exclude any credit against annual contracts. Validate account availability, sales cycle and implementation effort before extrapolating. No retention or expansion assumptions are included.
-
-## Competition and risks
-
-[Auth0](https://auth0.com/blog/auth0-for-ai-agents-generally-available/) and [Permit](https://agent.security/) cover adjacent identity and authorization needs. Stripe supplies [refund APIs](https://docs.stripe.com/api/refunds/create) and [idempotency](https://docs.stripe.com/api/idempotent_requests). Internal services are a serious alternative. Our proposed differentiation is a ready-to-integrate refund workflow with charge-bound grants, cumulative accounting and evidence for reviewers. This is a hypothesis requiring customer comparison.
-
-The biggest risks are bypass paths, incorrect grant issuance, inconsistent state after provider timeouts, integration friction and low willingness to pay for a narrow control. A general gateway or payment platform could absorb the feature. Avoid broad platform claims until repeatable adoption exists.
-
-## Milestones
-
-Recruit five qualified discovery interviews, then seek two paid pilots. For each pilot, agree on baseline integration time, legitimate refund completion, blocked unauthorized test cases and reconciliation behavior. Track support hours and buyer willingness to renew. Expand only if buyers pay and the integration is repeatable.
-
-## Evidence
-
-See [Evidence and assumptions](EVIDENCE.md) for research, practical guidance, vendor sources and limitations. Firebreak has no independently verified security efficacy claim in this brief.
-
-## Founder pitch
-
-Firebreak gives support teams a self-hosted way to let AI agents issue Stripe refunds within backend-approved limits, with credentials isolated and a local record of reservations, denials and receipts.
+No signed customers, revenue, production results or market-size estimates are claimed. An illustrative acquisition scenario assumes 200 qualified accounts reached per year, 10% converting to paid pilots and 40% of pilots converting to annual contracts. That yields 20 pilots, $50,000 one-time pilot receipts and eight annual contracts at $18,000 each, or $144,000 new ARR. This excludes sales costs, churn, discounts and pilot credits. Validate account availability and sales cycle before extrapolating.
 
 ## Buyer economics
 
-Illustrative assumptions for one buyer, in USD. These are inputs to test, not observed savings.
+Illustrative assumptions for one team in USD. Measure eligible cases and time saved in a pilot.
 
 | Input | Assumption |
 | --- | --- |
-| Eligible refunds | 1,000 per month |
-| Manual review time avoided | 3 minutes per eligible refund |
-| Loaded reviewer cost | $40 per hour |
-| Gross labor capacity | 1,000 × 3 / 60 × $40 = $2,000 per month |
-| Annual subscription | $18,000 per year = $1,500 per month |
-| One-time integration | 40 engineering hours × $100 = $4,000 |
+| Eligible reviewed cases | 3,000 per month |
+| Review time potentially avoided | 2 minutes per case |
+| Loaded reviewer cost | $60 per hour |
+| Realized share of potential capacity | 60% |
+| Realized monthly capacity | 3,000 × 2 / 60 × $60 × 0.60 = $3,600 |
+| Subscription and operating effort | $1,500 + $400 per month |
+| Integration | 60 engineering hours × $100 = $6,000 |
 
-At full realization the recurring surplus is $500 per month and simple payback on integration is eight months. First-year gross capacity is $24,000 against $22,000 in subscription and integration costs. At 75% realization, recurring savings equal subscription cost and integration never pays back from labor alone. Capacity only becomes cash savings if staffing or throughput changes. Excludes maintenance, infrastructure, residual reviews and incident losses. Measure those costs before quoting ROI.
+The illustrative recurring surplus is $1,700 per month and simple integration payback is 3.53 months. First-year break-even including integration is 2,000 eligible cases per month at $1.20 realized capacity per case. If the $2,500 pilot is incremental, first-year break-even rises to 2,174 cases per month. Capacity becomes cash savings only when staffing or throughput changes. The estimate excludes incident losses and residual review costs beyond the realization adjustment.
 
-At full realization the recurring break-even is 750 eligible refunds per month at three minutes and $40 per hour. First-year break-even including integration is approximately 917 per month. Pilot fees are excluded from this steady-state comparison. If the $2,500 pilot is incremental, first-year break-even rises to approximately 1,021 per month.
+Build versus buy matters. Assume an internal implementation takes 160 hours at $100 and 8 maintenance hours per month at $100. First-year cost is $25,600. Firebreak costs $28,800 in year one including subscription, integration and $400 monthly operations, before pilot fees. If both deliver equal results, internal build wins by $3,200. A buyer needs evidence of faster deployment, lower maintenance or better controls to justify the premium. Obtain a real internal estimate and compare scope and support obligations.
 
-## Validation plan
+## Competition
 
-1. Interview five qualified support engineering and payments owners. Ask for current volumes, review time, existing controls and ownership. Disconfirm the wedge if fewer than two have an active refund-agent project and a gap in existing controls.
-2. Seek two $2,500 paid pilots for 30 days each. Establish baseline review time and an internal-build comparison before integration. Disconfirm near-term willingness to pay if neither qualified buyer accepts the offer.
-3. Run a scoped test matrix for valid grants, mismatched charges, expiry, concurrent budget use, retries and provider timeouts. Require zero unauthorized executions in the tested cases and record false denials. Any unauthorized execution blocks production rollout.
-4. Measure integration hours and realized review time against baseline. Reconsider pricing or scope if the buyer cannot reach break-even or prefers its existing stack. Seek a signed annual conversion after the review. Two failed conversions are a signal to revisit the buyer and workflow, not proof of a large market.
+[OPA](https://www.openpolicyagent.org/docs) is an open-source policy engine that separates decisions from enforcement. A team can implement its own grant ledger and handler execution around it. [Amazon Verified Permissions](https://aws.amazon.com/verified-permissions/pricing/) lists $0.000005 per single authorization request and $0.00004 per policy-management request. These prices exclude the surrounding application and infrastructure. [Permit MCP Gateway](https://www.permit.io/mcp-gateway/pricing) lists a free community plan and Pro starting at $25 per month, with enterprise pricing custom. Its authorization and logging features overlap with Firebreak. [AWS AgentCore Policy](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy.html) evaluates tool access and includes session-scoped temporal policies. A general gateway plus custom code may be sufficient.
 
-## What we can show a buyer today
+Our proposed advantage is the integrated workflow of exact-argument grants, bounded execution, credential isolation and reconciliation. Compare against existing systems on implementation hours, operational burden and tested authorization cases. The price premium remains unproven.
 
-The [local evidence](../ARCHITECTURE_COMPARISONS.md) includes an executable comparison where a UTC-day-only policy admits $480 across midnight while a $60 burst capacity admits $60. The same setting rejects half of a legitimate concentrated peak, which is why deployment starts with [trace sizing](SIZING.md). The self-hosted gateway, SDK, operations console and first-party pilot intake have local tests. Provider requests use a synthetic transport in testing. Customer adoption, provider sandbox behavior, protected volume and integration time remain unverified.
+## Validation and kill criteria
 
-A standalone business depends on repeating this integration across customers with low marginal support cost. Measure pilot engineer hours, exception rates and how quickly customers can configure a policy without support. If every deployment requires a custom payment stack, sell the scoped integration as a service while testing whether a reusable control can emerge. Expansion candidates are cancellation credits and billing adjustments. Each needs its own authorization, receipt and failure semantics.
+1. Interview five qualified support engineering and security owners. If fewer than two have an active agent workflow and an unresolved execution-control problem, revisit the wedge.
+2. Offer two paid pilots. If neither buyer accepts $2,500, reconsider willingness to pay. Baseline existing controls, review time and internal build cost.
+3. Test mismatched arguments, expired grants, concurrent calls, duplicate requests, handler timeouts and bypass paths. Any unauthorized execution in the tested boundary blocks rollout.
+4. Measure integration hours, review time, false denials and reconciliation effort. Seek annual conversion after the pilot. If neither pilot converts or existing controls meet needs at lower cost, reject the current offer and investigate the cause before expanding.
+
+See [Evidence](EVIDENCE.md) for source limitations and [Tool integration](TOOLS.md) for the handler contract.

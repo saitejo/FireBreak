@@ -66,3 +66,14 @@ Eight papers were selected for direct relevance to action binding, financial amb
 | [FinVault](https://arxiv.org/abs/2601.07853), abstract only | Candidate for later evaluation of mutable financial state. No benchmark number or implementation claim is drawn from it. |
 
 The mathematical controls draw on [RFC 3290's traffic envelope](https://www.rfc-editor.org/rfc/rfc3290.html#appendix-A) and [Little's queueing formula](https://doi.org/10.1287/opre.9.3.383). The [derivation](ARCHITECTURE.md) uses cents instead of packet counts. The potentially useful contribution here is a reproducible method to size limits and test a deployment's residual exposure. The literature does not establish novelty or willingness to pay.
+
+## General tool authorization alternatives
+
+Source review 21 December 2026. Published prices are vendor-listed and may change. They cover different units and cannot be compared directly with a full deployment subscription.
+
+- [OPA documentation](https://www.openpolicyagent.org/docs) describes a general-purpose policy engine that separates decision-making from enforcement. A customer can build execution and durable accounting around it.
+- [Amazon Verified Permissions pricing](https://aws.amazon.com/verified-permissions/pricing/) lists $0.000005 per single authorization request and $0.00004 per policy-management request. Application integration and infrastructure are additional costs.
+- [Permit MCP Gateway pricing](https://www.permit.io/mcp-gateway/pricing) lists Community at $0, Pro starting at $25 per month and custom Enterprise pricing. It advertises authorization, logging and other gateway capabilities. Feature and deployment comparisons require a hands-on evaluation.
+- [AWS AgentCore Policy](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy.html) describes tool-call policy evaluation and session-scoped temporal policies. A policy engine plus customer code is a serious alternative to Firebreak.
+
+Firebreak's proposed advantage is a packaged execution path for run-bound, exact-argument grants and customer handlers. The gateway records its own decisions and transitions. It cannot observe calls that bypass it or validate every downstream effect. Measure implementation and support effort against the alternatives before asserting differentiation.

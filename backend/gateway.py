@@ -34,6 +34,21 @@ class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+Count = Annotated[int, Field(ge=0, le=1_000_000)]
+
+
+class Limits(Payload):
+    read: Count
+    private_read: Count
+    write: Count
+    external: Count
+
+
+class Run(Payload):
+    run_id: Identifier
+    limits: Limits
+
+
 class Grant(Payload):
     grant_id: Identifier
     agent: Identifier
@@ -98,6 +113,9 @@ def create_app(env=None, *, transport=None):
         if not re.fullmatch(ID_PATTERN, workspace):
             raise RuntimeError("Configure FB_WORKSPACE")
         tools = registry(env.get("FB_TOOLS", "{}"))
+        required = env.get("FB_REQUIRE_RUN_BUDGET", "no")
+        if required not in ("yes", "no") or (required == "yes" and not tools):
+            raise RuntimeError("Set FB_REQUIRE_RUN_BUDGET to yes or no for tool gateways")
         if key and tools:
             refund_agents = _agent_map(env.get("FB_REFUND_AGENTS", "{}"))
             if set(agents) & set(refund_agents):
@@ -146,7 +164,7 @@ def create_app(env=None, *, transport=None):
             yield
         else:
             if tools:
-                app.state.actions = ActionLedger(str(root / "actions.db"))
+                app.state.actions = ActionLedger(str(root / "actions.db"), require_budget=required == "yes")
             if key:
                 app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
                 app.state.stripe = StripeRefunds(key, transport=transport)
@@ -300,6 +318,14 @@ def create_app(env=None, *, transport=None):
                 raise HTTPException(422, "invalid_action_scope")
             return app.state.actions.issue(workspace, binding=tools[body.tool].binding(body.arguments),
                                            **body.model_dump(exclude={"arguments"}))
+
+        @app.post("/v1/action-runs", dependencies=[Depends(trusted)])
+        def create_run(body: Run):
+            return app.state.actions.create_run(workspace, body.run_id, body.limits.model_dump())
+
+        @app.get("/v1/action-runs/{run_id}", dependencies=[Depends(reviewer)])
+        def run_state(run_id: Identifier):
+            return app.state.actions.run_state(workspace, run_id)
 
         @app.delete("/v1/action-runs/{run_id}", dependencies=[Depends(reviewer)])
         def stop_run(run_id: Identifier):

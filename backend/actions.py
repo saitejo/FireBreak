@@ -9,6 +9,7 @@ from backend.ledger import Denied
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _TOOL = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\Z")
+EFFECTS = ("read", "private_read", "write", "external")
 _BINDING = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -52,6 +53,12 @@ CREATE TABLE IF NOT EXISTS action_operations (
 );
 CREATE INDEX IF NOT EXISTS action_unresolved ON action_operations(workspace,status,created_at);
 CREATE INDEX IF NOT EXISTS action_grant_usage ON action_operations(workspace,grant_id);
+CREATE INDEX IF NOT EXISTS action_grant_run ON action_grants(workspace,run_id);
+CREATE TABLE IF NOT EXISTS action_budgets (
+ workspace TEXT NOT NULL, run_id TEXT NOT NULL,
+ read INTEGER NOT NULL, private_read INTEGER NOT NULL, write INTEGER NOT NULL, external INTEGER NOT NULL,
+ PRIMARY KEY(workspace,run_id)
+);
 CREATE TABLE IF NOT EXISTS action_stops (
  workspace TEXT NOT NULL, run_id TEXT NOT NULL, stopped_at INTEGER NOT NULL,
  PRIMARY KEY(workspace,run_id)
@@ -70,7 +77,8 @@ CREATE INDEX IF NOT EXISTS action_event_workspace ON action_events(workspace,seq
 
 
 class ActionLedger:
-    def __init__(self, path):
+    def __init__(self, path, *, require_budget=False):
+        self.require_budget = require_budget
         self.path = path
         with self._connection() as db:
             db.executescript(_SCHEMA)
@@ -97,7 +105,20 @@ class ActionLedger:
                     OR o.effect NOT IN ('read','private_read','external','write','legacy')
                     LIMIT 1
                 """).fetchone()
-                if mismatch or orphan:
+                invalid = db.execute("""
+                    SELECT 1 FROM action_budgets b LEFT JOIN action_operations o
+                      ON b.workspace=o.workspace AND b.run_id=o.run_id
+                    GROUP BY b.workspace,b.run_id HAVING
+                      min(b.read,b.private_read,b.write,b.external)<0 OR
+                      max(b.read,b.private_read,b.write,b.external)>1000000 OR
+                      count(CASE WHEN o.effect='legacy' THEN 1 END)>0 OR
+                      count(CASE WHEN o.effect='read' THEN 1 END)>b.read OR
+                      count(CASE WHEN o.effect='private_read' THEN 1 END)>b.private_read OR
+                      count(CASE WHEN o.effect='write' THEN 1 END)>b.write OR
+                      count(CASE WHEN o.effect='external' THEN 1 END)>b.external
+                    LIMIT 1
+                """).fetchone()
+                if mismatch or orphan or invalid:
                     raise sqlite3.DatabaseError("inconsistent action ledger")
                 db.commit()
             except BaseException:
@@ -147,6 +168,62 @@ class ActionLedger:
         if db.execute("SELECT 1 FROM action_stops WHERE workspace=? AND run_id=?", (workspace, run_id)).fetchone():
             raise Denied("run_stopped")
 
+    @staticmethod
+    def _limits(db, workspace, run_id):
+        row = db.execute("SELECT * FROM action_budgets WHERE workspace=? AND run_id=?",
+                         (workspace, run_id)).fetchone()
+        return {effect: row[effect] for effect in EFFECTS} if row else None
+
+    def _check_run(self, db, workspace, run_id, effect=None):
+        self._require_running(db, workspace, run_id)
+        limits = self._limits(db, workspace, run_id)
+        if limits is None:
+            if self.require_budget:
+                raise Denied("budget_required")
+            return
+        if effect is not None:
+            used = db.execute("""SELECT count(*) FROM action_operations
+                                 WHERE workspace=? AND run_id=? AND effect=?""",
+                              (workspace, run_id, effect)).fetchone()[0]
+            if used >= limits[effect]:
+                raise Denied("run_limit")
+
+    def create_run(self, workspace, run_id, limits):
+        with self._transaction(workspace, "create_run") as db:
+            _id(run_id)
+            if (type(limits) is not dict or set(limits) != set(EFFECTS)
+                    or any(type(n) is not int or not 0 <= n <= 1_000_000 for n in limits.values())):
+                raise Denied("invalid_limits")
+            self._require_running(db, workspace, run_id)
+            existing = self._limits(db, workspace, run_id)
+            if existing is not None:
+                if existing != limits:
+                    raise Denied("budget_conflict")
+            else:
+                if db.execute("SELECT 1 FROM action_grants WHERE workspace=? AND run_id=? LIMIT 1",
+                              (workspace, run_id)).fetchone():
+                    raise Denied("run_already_started")
+                db.execute("INSERT INTO action_budgets VALUES(?,?,?,?,?,?)",
+                           (workspace, run_id, *(limits[e] for e in EFFECTS)))
+                self._event(db, workspace, "run_created", run_id=run_id)
+            return {"run_id": run_id, "limits": dict(limits)}
+
+    def run_state(self, workspace, run_id):
+        _id(workspace)
+        _id(run_id)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            limits = self._limits(db, workspace, run_id)
+            if limits is None:
+                raise Denied("budget_not_found")
+            used = dict.fromkeys(EFFECTS, 0)
+            used.update(dict(db.execute("""SELECT effect, count(*) FROM action_operations
+                                           WHERE workspace=? AND run_id=? GROUP BY effect""", (workspace, run_id))))
+            stopped = db.execute("SELECT stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
+                                 (workspace, run_id)).fetchone()
+            return {"run_id": run_id, "limits": limits, "used": used,
+                    "stopped_at": stopped[0] if stopped else None}
+
     def stop(self, workspace, run_id):
         """Fence future admissions, even when the run has no grants yet."""
         with self._transaction(workspace, "stop") as db:
@@ -166,7 +243,7 @@ class ActionLedger:
             _binding(binding)
             _positive(expires_at)
             _positive(max_calls)
-            self._require_running(db, workspace, run_id)
+            self._check_run(db, workspace, run_id)
             row = db.execute(
                 "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
             ).fetchone()
@@ -205,7 +282,7 @@ class ActionLedger:
     def approve(self, workspace, grant_id, agent, run_id, tool, binding, generation, used_calls):
         """Authorize the next external reservation at one precise private-read generation."""
         with self._transaction(workspace, "approve") as db:
-            self._require_running(db, workspace, run_id)
+            self._check_run(db, workspace, run_id)
             grant = db.execute("SELECT * FROM action_grants WHERE workspace=? AND grant_id=?",
                                (workspace, grant_id)).fetchone()
             now = int(time.time())
@@ -251,7 +328,6 @@ class ActionLedger:
                 if previous["run_id"] != run_id or previous["grant_id"] != grant_id:
                     raise Denied("request_conflict")
                 return self._receipt(previous, False)
-            self._require_running(db, workspace, run_id)
             now = int(time.time())
             if grant["revoked"]:
                 raise Denied("grant_revoked")
@@ -259,8 +335,9 @@ class ActionLedger:
                 raise Denied("grant_expired")
             if grant["used_calls"] >= grant["max_calls"]:
                 raise Denied("call_limit")
-            if effect not in ("read", "private_read", "external", "write"):
+            if effect not in EFFECTS:
                 raise Denied("invalid_input")
+            self._check_run(db, workspace, run_id, effect)
             if effect in ("write", "external") and db.execute(
                 """SELECT 1 FROM action_operations WHERE workspace=? AND grant_id=?
                    AND status IN ('pending','unknown') LIMIT 1""", (workspace, grant_id)
