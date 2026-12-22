@@ -27,14 +27,13 @@
 ## Wave 8 (`A31`) — Committed (`a15a6d0`)
 - Opt-in exclusive POSIX `flock` single-writer lease (`FB_EXCLUSIVE_LOCK=yes`), `test_a31_lease.py` (3/3), `test_production_e2e.py` (**10/10** including graceful `SIGTERM` drain, handler HTTP `500`/malformed hold, two-`uvicorn` `flock` conflict). Full suite: **`505 passed in 37.31s`**.
 
-## Wave 9 (`A32`) — Completed & Verified
-- `backend/actions.py`, `backend/gateway.py`: `GET /healthz`, `GET /readyz` (SQLite read-tx check), operator-authenticated Prometheus `GET /metrics` (`text/plain; version=0.0.4`, zero external deps).
-- `backend/tests/test_a32_prod_ops.py`: probes, `/metrics` auth & counters, and exhaustive **Multi-Tenant Workspace Isolation** (identical `run_id`, `grant_id`, `rule_id`, `intent_id`).
-- `deploy/docker-compose.prod.yml`: hardened self-hosted deployment (`read_only`, `cap_drop: ALL`, `no-new-privileges`, `FB_EXCLUSIVE_LOCK=yes`, named WAL volume, healthchecks).
-- `deploy/ci-verify.yml`: GitHub Actions CI (`pytest`, `seal_formal_verify`, `preflight`, `frontend` lint/build).
-- `docs/HA_POSTGRES_RFC.md`: multi-host PostgreSQL `FOR UPDATE` / `SERIALIZABLE` HA migration RFC.
-- `scripts/reproduce_all.sh` (executable) + `paper/README.md`: one-command Artifact Evaluation guide.
-- Full Wave 9 suite: **`507 passed in 35.86s` (0 warnings)**!
+## Wave 9 (`A32`) — Committed (`1de5ac2`)
+- `GET /healthz`, `GET /readyz`, operator-auth Prometheus `GET /metrics`, `test_a32_prod_ops.py` (probes + exhaustive multi-tenant workspace isolation), `deploy/docker-compose.prod.yml`, `deploy/ci-verify.yml`, `docs/HA_POSTGRES_RFC.md`, `scripts/reproduce_all.sh`, `paper/README.md`. Full suite: **`507 passed in 35.86s`**.
+- Paper commit (`af22d5c`): synced `paper/SEAL_paper.tex` through A32 and generated embedded-SVG `paper/SEAL_paper.pdf` (1.0 MB) via `paper/build_pdf.py`.
+
+## Wave 10 (`A33`) — Pluggable Storage Contract & HA Postgres DDL
+- `backend/storage.py`: runtime-checkable `LedgerBackend` protocol (26 exact public methods), deterministic `workspace_advisory_lock_id` (`pg_advisory_xact_lock` signed int64), canonical `POSTGRES_SCHEMA_SQL` matching `docs/HA_POSTGRES_RFC.md`, and executable `assert_storage_conformance(...)`.
+- `backend/tests/test_a33_storage_contract.py`: verifies `ActionLedger` conforms to `LedgerBackend` and passes the full conformance suite.
 
 ## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)
