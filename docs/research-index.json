@@ -1,0 +1,959 @@
+[
+  {
+    "id": "arxiv:2602.06345",
+    "title": "Zero-Trust Runtime Verification for Agentic Payment Protocols: Mitigating Replay and Context-Binding Failures in AP2",
+    "first_indexed": "2026-02-06",
+    "updated": "2026-02-09",
+    "rank": [
+      [
+        1,
+        1
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.28610",
+    "title": "Agent Money Benchmark: Can AI Agents Be Trusted to Spend Money?",
+    "first_indexed": "2026-11-21",
+    "updated": "2026-11-24",
+    "rank": [
+      [
+        1,
+        2
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2609.14744",
+    "title": "Runtime Authorization for Resources Acquired by AI Agents",
+    "first_indexed": "2026-09-13",
+    "updated": "2026-09-21",
+    "rank": [
+      [
+        1,
+        3
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2603.14011",
+    "title": "Sovereign-OS: A Charter-Governed Operating System for Autonomous AI Agents with Verifiable Fiscal Discipline",
+    "first_indexed": "2026-03-14",
+    "updated": "2026-03-17",
+    "rank": [
+      [
+        1,
+        4
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2605.25632",
+    "title": "Insuring Every Action: An Authority Frontier Framework for Runtime Actuarial Control of Autonomous AI Agents",
+    "first_indexed": "2026-05-25",
+    "updated": "2026-05-26",
+    "rank": [
+      [
+        1,
+        5
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2607.00245",
+    "title": "Agent-to-Agent Finance: Blockchain Payments and Trust Infrastructure for Autonomous AI Agents",
+    "first_indexed": "2026-06-30",
+    "updated": "2026-09-07",
+    "rank": [
+      [
+        1,
+        6
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2612.27733",
+    "title": "Availability Is Not Authorization: Unauthorized Entitlement Consumption in Agentic Commerce",
+    "first_indexed": "2026-12-17",
+    "updated": "2026-12-18",
+    "rank": [
+      [
+        1,
+        7
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.21063",
+    "title": "Approve What, Exactly? Effect Binding and Trusted Rendering for Agent Step-Up Authorization",
+    "first_indexed": "2026-10-15",
+    "updated": "2026-10-16",
+    "rank": [
+      [
+        1,
+        8
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2609.35886",
+    "title": "Agentic Commerce Bench: Measuring Fraud Detection for Agents That Spend Money",
+    "first_indexed": "2026-09-27",
+    "updated": "2026-09-30",
+    "rank": [
+      [
+        1,
+        9
+      ],
+      [
+        3,
+        10
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2511.15712",
+    "title": "Secure Autonomous Agent Payments: Verifying Authenticity and Intent in a Trustless Environment",
+    "first_indexed": "2025-11-08",
+    "updated": "2025-11-21",
+    "rank": [
+      [
+        1,
+        10
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.16402",
+    "title": "A Policy Algebra for Trust-Preserving Agentic AI Execution",
+    "first_indexed": "2026-08-17",
+    "updated": "2026-08-18",
+    "rank": [
+      [
+        1,
+        11
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.00275",
+    "title": "The Irreversibility Budget: Fleet-Level Risk Accounting and Admission Control for Agent Operating Systems",
+    "first_indexed": "2026-08-31",
+    "updated": "2026-09-03",
+    "rank": [
+      [
+        1,
+        12
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2610.40981",
+    "title": "Towards Elastic Least Privilege for Agent Planning",
+    "first_indexed": "2026-10-29",
+    "updated": "2026-11-02",
+    "rank": [
+      [
+        1,
+        13
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2604.03733",
+    "title": "SoK: Blockchain Agent-to-Agent Payments",
+    "first_indexed": "2026-04-04",
+    "updated": "2026-04-07",
+    "rank": [
+      [
+        1,
+        14
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.06353",
+    "title": "Resourced Authority A Mechanism-Design Model for Participatory Governance of Deployed AI Agents",
+    "first_indexed": "2026-08-06",
+    "updated": "2026-08-07",
+    "rank": [
+      [
+        1,
+        15
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.30519",
+    "title": "Authority-Inference Separation in Agentic Finance: First-Line Control, Blockchain Enforcement, and Replayable Assurance",
+    "first_indexed": "2026-08-31",
+    "updated": "2026-09-01",
+    "rank": [
+      [
+        1,
+        16
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.22076",
+    "title": "APort Vault: Benchmarking AI Agent Payment Authorization with the Open Agent Passport",
+    "first_indexed": "2026-09-18",
+    "updated": "2026-09-21",
+    "rank": [
+      [
+        1,
+        17
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2604.15367",
+    "title": "SoK: Security of Autonomous LLM Agents in Agentic Commerce",
+    "first_indexed": "2026-04-15",
+    "updated": "2026-05-04",
+    "rank": [
+      [
+        1,
+        18
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.26696",
+    "title": "Five Primitives for Governing Autonomous AI Agents at Runtime",
+    "first_indexed": "2026-08-27",
+    "updated": "2026-08-28",
+    "rank": [
+      [
+        1,
+        19
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2602.11541",
+    "title": "Budget-Constrained Agentic Large Language Models: Intention-Based Planning for Costly Tool Use",
+    "first_indexed": "2026-02-12",
+    "updated": "2026-02-13",
+    "rank": [
+      [
+        1,
+        20
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.27086",
+    "title": "A Contract-Centered Architecture for Scalable and Manageable Agentic Runtimes",
+    "first_indexed": "2026-08-27",
+    "updated": "2026-12-01",
+    "rank": [
+      [
+        1,
+        21
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.02764",
+    "title": "Stateful Governance for Concurrent Agentic Systems",
+    "first_indexed": "2026-08-03",
+    "updated": "2026-08-11",
+    "rank": [
+      [
+        1,
+        22
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2612.30153",
+    "title": "Who Holds the Wallet? A Multivocal Review of Authorization and Recovery Disclosures in Transactional AI Agents",
+    "first_indexed": "2026-12-18",
+    "updated": "2026-12-21",
+    "rank": [
+      [
+        1,
+        23
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2606.12320",
+    "title": "A Five-Plane Reference Architecture for Runtime Governance of Production AI Agents",
+    "first_indexed": "2026-06-10",
+    "updated": "2026-06-11",
+    "rank": [
+      [
+        1,
+        24
+      ],
+      [
+        2,
+        10
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2606.26524",
+    "title": "VIGIL: Runtime Enforcement of Behavioral Specifications in AI Agent Skills",
+    "first_indexed": "2026-06-25",
+    "updated": "2026-06-26",
+    "rank": [
+      [
+        1,
+        25
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.00267",
+    "title": "Delegation Without Trust: An Empirical Gap Analysis of Identity, Authorization, and Runtime Governance in Multi-Agent LLM Systems",
+    "first_indexed": "2026-08-31",
+    "updated": "2026-09-02",
+    "rank": [
+      [
+        2,
+        1
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.16005",
+    "title": "DelegateGuard: Purpose-Bound Capabilities for Delegated LLM Agent Workflows",
+    "first_indexed": "2026-10-12",
+    "updated": "2026-10-14",
+    "rank": [
+      [
+        2,
+        2
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2606.09549",
+    "title": "SecureClaw: Clawing Back Control of LLM Agents",
+    "first_indexed": "2026-06-08",
+    "updated": "2026-10-16",
+    "rank": [
+      [
+        2,
+        3
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.40914",
+    "title": "Access Control for Agentic AI: From Permissions to Effects",
+    "first_indexed": "2026-11-30",
+    "updated": "2026-12-16",
+    "rank": [
+      [
+        2,
+        4
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.00729",
+    "title": "AGENTCAP: Capability-Based Runtime Authorization for Secure LLM Agent Execution",
+    "first_indexed": "2026-10-31",
+    "updated": "2026-12-04",
+    "rank": [
+      [
+        2,
+        5
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2504.21034",
+    "title": "SAGA: A Security Architecture for Governing AI Agentic Systems",
+    "first_indexed": "2025-04-27",
+    "updated": "2025-09-01",
+    "rank": [
+      [
+        2,
+        6
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2603.20953",
+    "title": "Before the Tool Call: Deterministic Pre-Action Authorization for Autonomous AI Agents",
+    "first_indexed": "2026-03-21",
+    "updated": "2026-03-24",
+    "rank": [
+      [
+        2,
+        7
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2606.03895",
+    "title": "Agent libOS: A Runtime Substrate for Capability-Controlled Self-Evolving LLM Agents",
+    "first_indexed": "2026-06-29",
+    "updated": "2026-08-19",
+    "rank": [
+      [
+        2,
+        8
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.30041",
+    "title": "Reachability-Based Capability Confinement for LLM Agents under Indirect Prompt Injection",
+    "first_indexed": "2026-08-30",
+    "updated": "2026-09-01",
+    "rank": [
+      [
+        2,
+        9
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.05269",
+    "title": "CONTINUITY: Security-Context Contracts for Composable LLM Agent Controls",
+    "first_indexed": "2026-09-04",
+    "updated": "2026-09-07",
+    "rank": [
+      [
+        2,
+        11
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2607.24625",
+    "title": "APPA: Recoverable Information-Flow Control for Real-World LLM Agents",
+    "first_indexed": "2026-07-27",
+    "updated": "2026-12-08",
+    "rank": [
+      [
+        2,
+        12
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.13030",
+    "title": "InterSAGE: The Secure and Verifiable Interoperability Protocol for An Internet of Agents",
+    "first_indexed": "2026-08-13",
+    "updated": "2026-08-17",
+    "rank": [
+      [
+        2,
+        13
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.18457",
+    "title": "Kairos: Transactional Security Enforcement at the System Boundary for LLM Agents",
+    "first_indexed": "2026-10-13",
+    "updated": "2026-10-14",
+    "rank": [
+      [
+        2,
+        14
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2504.11703",
+    "title": "Progent: Securing AI Agents with Privilege Control",
+    "first_indexed": "2025-04-16",
+    "updated": "2026-05-15",
+    "rank": [
+      [
+        2,
+        15
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.27234",
+    "title": "SPA: Securing Persistent LLM Agents Across Queries with Plan-First Information-Flow Control",
+    "first_indexed": "2026-08-27",
+    "updated": "2026-09-09",
+    "rank": [
+      [
+        2,
+        16
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.35150",
+    "title": "Trident: A Tri-LLM Architecture for Securing Dynamic Agentic AI Systems",
+    "first_indexed": "2026-11-25",
+    "updated": "2026-11-30",
+    "rank": [
+      [
+        2,
+        17
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2612.25435",
+    "title": "Agent Identity Fabric (AIF): A Distributed Trust Architecture for Agentic AI",
+    "first_indexed": "2026-12-15",
+    "updated": "2026-12-17",
+    "rank": [
+      [
+        2,
+        18
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.27620",
+    "title": "Local Allow, Global Deny: Why Per-Action Authorization Does Not Compose in LLM Agents",
+    "first_indexed": "2026-10-20",
+    "updated": "2026-10-21",
+    "rank": [
+      [
+        2,
+        19
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.41714",
+    "title": "Controlled Autonomy for Agentic AI: A Layer-by-Layer Evaluation of Policy Enforcement, Cryptographic Identity and Isolation",
+    "first_indexed": "2026-11-30",
+    "updated": "2026-12-01",
+    "rank": [
+      [
+        2,
+        20
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2605.11039",
+    "title": "The Granularity Mismatch in Agent Security: Argument-Level Provenance Solves Enforcement and Isolates the LLM Reasoning Bottleneck",
+    "first_indexed": "2026-05-11",
+    "updated": "2026-05-13",
+    "rank": [
+      [
+        2,
+        21
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2601.11893",
+    "title": "Taming Various Privilege Escalation in LLM-Based Agent Systems: A Mandatory Access Control Framework",
+    "first_indexed": "2026-01-17",
+    "updated": "2026-01-21",
+    "rank": [
+      [
+        2,
+        22
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2612.28569",
+    "title": "CapProof: Proof-Carrying Authorization for Stateful Tool-Using Agents",
+    "first_indexed": "2026-12-17",
+    "updated": "2026-12-18",
+    "rank": [
+      [
+        2,
+        23
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2612.15274",
+    "title": "Authorizing Agent Tool Calls on Clean Model State",
+    "first_indexed": "2026-12-09",
+    "updated": "2026-12-10",
+    "rank": [
+      [
+        2,
+        24
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.14631",
+    "title": "LLM Agent Capabilities Should Follow Task Intent and Context Source",
+    "first_indexed": "2026-09-13",
+    "updated": "2026-09-15",
+    "rank": [
+      [
+        2,
+        25
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2603.08262",
+    "title": "FinToolBench: Evaluating LLM Agents for Real-World Financial Tool Use",
+    "first_indexed": "2026-08-01",
+    "updated": "2026-08-04",
+    "rank": [
+      [
+        3,
+        1
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2612.01881",
+    "title": "EnterpriseSim: A Transactional Gym and Benchmark for AI Agent Reliability",
+    "first_indexed": "2026-12-01",
+    "updated": "2026-12-02",
+    "rank": [
+      [
+        3,
+        2
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2601.07853",
+    "title": "FinVault: Benchmarking Financial Agent Safety in Execution-Grounded Environments",
+    "first_indexed": "2026-07-30",
+    "updated": "2026-07-31",
+    "rank": [
+      [
+        3,
+        3
+      ]
+    ],
+    "passage_check": "not_indexed"
+  },
+  {
+    "id": "arxiv:2609.04706",
+    "title": "FinalityBench: An Effect-Level Benchmark for Agent Decisions Under Delayed and Conflicting Financial Finality",
+    "first_indexed": "2026-09-04",
+    "updated": "2026-09-07",
+    "rank": [
+      [
+        3,
+        4
+      ]
+    ],
+    "passage_check": "indexed"
+  },
+  {
+    "id": "arxiv:2512.09506",
+    "title": "Beyond Knowledge to Agency: Evaluating Expertise, Autonomy, and Integrity in Finance with CNFinBench",
+    "first_indexed": "2026-06-08",
+    "updated": "2026-06-09",
+    "rank": [
+      [
+        3,
+        5
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.20424",
+    "title": "BizAgentBench: Unveiling Hidden Challenges in Deploying Long-Horizon Agents for Real-World Business",
+    "first_indexed": "2026-10-14",
+    "updated": "2026-11-06",
+    "rank": [
+      [
+        3,
+        6
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2603.20320",
+    "title": "The Causal Impact of Tool Affordance on Safety Alignment in LLM Agents",
+    "first_indexed": "2026-03-19",
+    "updated": "2026-08-20",
+    "rank": [
+      [
+        3,
+        7
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.19974",
+    "title": "ReguSim: Evaluating LLM Agent Rule Grounding in Financial Compliance",
+    "first_indexed": "2026-08-20",
+    "updated": "2026-10-14",
+    "rank": [
+      [
+        3,
+        8
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.06116",
+    "title": "The Harness Is the Model: Agent Scaffolding Changes a Fixed LLM's Compliance with Banking Conduct Rules, Unevenly Across Models",
+    "first_indexed": "2026-11-04",
+    "updated": "2026-11-05",
+    "rank": [
+      [
+        3,
+        9
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2607.02814",
+    "title": "SovereignNegotiation-Bench: Evaluating User-Owned Personal Agents In Delegated Bargaining Under Privacy, Consent, Evidence, And Institutional Pressure",
+    "first_indexed": "2026-07-02",
+    "updated": "2026-10-05",
+    "rank": [
+      [
+        3,
+        11
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.39733",
+    "title": "Bank-World: A Benchmark for Evaluating Agents on Banking Workflows",
+    "first_indexed": "2026-10-29",
+    "updated": "2026-10-30",
+    "rank": [
+      [
+        3,
+        12
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.29167",
+    "title": "IndicBankBench: Evaluating Safety and Reliability of Language Model Assistants in Indian Retail Banking",
+    "first_indexed": "2026-09-24",
+    "updated": "2026-09-25",
+    "rank": [
+      [
+        3,
+        13
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2507.20526",
+    "title": "Security Challenges in AI Agent Deployment: Insights from a Large Scale Public Competition",
+    "first_indexed": "2025-07-28",
+    "updated": "2025-07-29",
+    "rank": [
+      [
+        3,
+        14
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.16055",
+    "title": "Governance at the Boundary: How Agent Decomposition Degrades Policy Compliance",
+    "first_indexed": "2026-08-17",
+    "updated": "2026-08-18",
+    "rank": [
+      [
+        3,
+        15
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.33017",
+    "title": "Trust and Task Completion in the World of Consumer AI Agents",
+    "first_indexed": "2026-09-26",
+    "updated": "2026-09-29",
+    "rank": [
+      [
+        3,
+        16
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2606.29142",
+    "title": "Agent Security Meets Regulatory Reality -- A Practitioner Systematization of Autonomous-Agent Threats and Controls in Regulated Financial Systems",
+    "first_indexed": "2026-06-28",
+    "updated": "2026-11-16",
+    "rank": [
+      [
+        3,
+        17
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2608.12654",
+    "title": "SteerBench-Work: A Benchmark for Agent Steering at Action Boundaries",
+    "first_indexed": "2026-08-12",
+    "updated": "2026-08-14",
+    "rank": [
+      [
+        3,
+        18
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2606.22000",
+    "title": "CFAgentBench: A Reproducible Environment and Benchmark for Autonomous Construction-Finance Agents",
+    "first_indexed": "2026-06-20",
+    "updated": "2026-06-23",
+    "rank": [
+      [
+        3,
+        19
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2609.03960",
+    "title": "FiMI Banking: A Sovereign Model for Indian Retail Banking",
+    "first_indexed": "2026-09-03",
+    "updated": "2026-09-04",
+    "rank": [
+      [
+        3,
+        20
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2610.22124",
+    "title": "PROBE: Learning to Audit Policy Compliance in Tool-Using LLM Agents",
+    "first_indexed": "2026-10-15",
+    "updated": "2026-10-16",
+    "rank": [
+      [
+        3,
+        21
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2502.15865",
+    "title": "Standard Benchmarks Fail -- Auditing LLM Agents in Finance Must Prioritize Risk",
+    "first_indexed": "2025-02-21",
+    "updated": "2025-06-03",
+    "rank": [
+      [
+        3,
+        22
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2603.24943",
+    "title": "FinMCP-Bench: Benchmarking LLM Agents for Real-World Financial Tool Use under the Model Context Protocol",
+    "first_indexed": "2026-03-26",
+    "updated": "2026-03-27",
+    "rank": [
+      [
+        3,
+        23
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2602.16666",
+    "title": "Towards a Science of AI Agent Reliability",
+    "first_indexed": "2026-02-18",
+    "updated": "2026-06-03",
+    "rank": [
+      [
+        3,
+        24
+      ]
+    ],
+    "passage_check": "discovery_only"
+  },
+  {
+    "id": "arxiv:2611.25360",
+    "title": "AppSci-Bench: Can LLMs Build AI Agents and Make Them Better?",
+    "first_indexed": "2026-11-19",
+    "updated": "2026-11-30",
+    "rank": [
+      [
+        3,
+        25
+      ]
+    ],
+    "passage_check": "discovery_only"
+  }
+]

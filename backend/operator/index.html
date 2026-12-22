@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Firebreak · Console</title><link rel="icon" href="/operator/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/operator/site.css"><script src="/operator/console.js" defer></script></head>
+<body>
+<header><div class="bar"><a class="brand" href="/"><img src="/operator/mark.svg" alt="">Firebreak</a><nav aria-label="Navigation"><a href="/">Home</a><a href="/guide">Integration guide</a><a href="/console" aria-current="page">Console</a></nav></div></header>
+<main class="shell">
+<div class="eyebrow">● &nbsp; FIREBREAK / OPERATIONS</div>
+<h1>Operator console</h1>
+<p id="intro" class="lead">Connect to this deployment to view its authorized workspace.</p>
+<section class="panel connect" aria-labelledby="connect-title"><div><div class="eyebrow">ACCESS</div><h2 id="connect-title">Connect securely</h2><p id="mode">Checking deployment mode…</p></div>
+<form id="connect-form"><label for="token">Operator credential</label><div class="inline"><input id="token" type="password" autocomplete="off" required placeholder="Enter credential"><button type="submit" id="connect-button" disabled>Connect →</button></div><p class="muted">Held in memory for this session only. Use a trusted device and HTTPS.</p></form>
+<div id="session" hidden><button id="refresh" type="button">Refresh data</button> <button id="disconnect" class="outline" type="button">Disconnect</button></div></section>
+<p id="notice" role="status" aria-live="polite"></p>
+<div id="workspace" hidden>
+<section id="inbox" hidden><div class="section-title"><div><div class="eyebrow">SALES / INTAKE</div><h2>Pilot applications</h2></div></div><p class="muted">The 100 most recent applications are shown.</p><div id="applications" class="cards"></div></section>
+<section id="gateway" hidden>
+<div class="section-title"><div><div class="eyebrow">GATEWAY / WORKSPACE</div><h2 id="workspace-name"></h2></div><span id="environment" class="badge"></span></div>
+<section id="action-section" hidden>
+<div class="section-title"><div><div class="eyebrow">TOOL GATEWAY</div><h2>Registered actions</h2></div></div>
+<div class="metrics"><div><span>Registered tools</span><strong id="tool-count"></strong></div><div><span>Calls reserved</span><strong id="call-count"></strong></div><div><span>Unresolved actions</span><strong id="action-count"></strong></div></div>
+<div class="table-wrap"><table><thead><tr><th>Tool</th><th>Effect</th><th>Version</th><th>Handler URL</th></tr></thead><tbody id="tools"></tbody></table></div>
+<section><div class="section-title"><div><div class="eyebrow">AUTHORITY</div><h2>Tool grants</h2></div></div><div class="table-wrap"><table><thead><tr><th>Grant / tool</th><th>Agent / run</th><th>Calls / limit</th><th>Expires</th><th>State</th><th>Action</th></tr></thead><tbody id="tool-grants"></tbody></table></div></section>
+<section><div class="section-title"><div><div class="eyebrow">INVESTIGATION</div><h2>Unresolved actions</h2></div></div><p class="muted">Check the customer-hosted handler using the operation ID. An uncertain action may have executed. Avoid submitting it again with a new request ID.</p><div id="tool-unresolved" class="cards"></div></section>
+<section><div class="section-title"><div><div class="eyebrow">EVIDENCE</div><h2>Tool audit events</h2></div></div><p class="muted">Most recent 100 events.</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Run</th><th>Grant</th><th>Operation</th><th>Reason</th></tr></thead><tbody id="tool-events"></tbody></table></div></section>
+</section>
+<div id="refund-section" hidden>
+<div class="section-title"><div><div class="eyebrow">OPTIONAL / STRIPE</div><h2>Refund operations</h2></div></div>
+<div class="metrics"><div><span>Daily reserved / submitted</span><strong id="spent"></strong></div><div><span>Daily limit</span><strong id="daily"></strong></div><div><span>Unresolved operations</span><strong id="unresolved-count"></strong></div></div>
+<p class="muted" id="limits"></p>
+<section><div class="section-title"><div><div class="eyebrow">AUTHORITY</div><h2>Refund grants</h2></div></div><div class="table-wrap"><table><thead><tr><th>Grant / charge</th><th>Agent</th><th>Spend / limit</th><th>Expires</th><th>State</th><th>Action</th></tr></thead><tbody id="grants"></tbody></table></div></section>
+<section><div class="section-title"><div><div class="eyebrow">RECONCILIATION</div><h2>Unresolved operations</h2></div></div><p class="muted">Verify the provider refund before reconciling an operation. Reserved amounts remain counted until resolved.</p><div id="unresolved" class="cards"></div></section>
+<section><div class="section-title"><div><div class="eyebrow">EVIDENCE</div><h2>Audit events</h2></div></div><p class="muted">Most recent 100 events.</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Grant / agent</th><th>Operation</th><th>Reason</th></tr></thead><tbody id="events"></tbody></table></div></section>
+</div>
+</section>
+</div>
+</main>
+<dialog id="tool-review" aria-labelledby="review-title">
+<div class="eyebrow">OPERATOR / EXTERNAL ACTION</div><h2 id="review-title">Review tool grant</h2>
+<p class="muted">Enter the exact arguments independently supplied by the trusted issuer. Approval permits one call for up to five minutes, until the grant expires or another private read is reserved.</p>
+<div id="review-context" class="review-context"></div>
+<form id="review-form">
+<label for="review-arguments">Approved arguments (JSON)</label>
+<textarea id="review-arguments" rows="6" required maxlength="8192" autocomplete="off" spellcheck="false" placeholder='{"ticket_id":"ticket_42"}'></textarea>
+<p id="review-error" class="form-error" role="alert"></p>
+<button id="preview-approval" type="submit">Preview approval</button>
+</form>
+<div id="review-preview" hidden><h3>Confirm exact arguments</h3><pre id="review-json"></pre><button id="approve-call" type="button">Approve one call</button></div>
+<button id="cancel-review" class="outline" type="button">Cancel</button>
+</dialog>
+<dialog id="operation-reconcile" aria-labelledby="reconcile-title">
+<div class="eyebrow">OPERATOR / RECEIPT VERIFICATION</div><h2 id="reconcile-title">Verify handler receipt</h2>
+<p class="muted">This checks the original handler for a receipt using a GET request. It does not resend the action or restore a call.</p>
+<div id="reconcile-context" class="review-context"></div>
+<form id="reconcile-form">
+<label for="reconcile-arguments">Original arguments (JSON)</label>
+<textarea id="reconcile-arguments" rows="6" required maxlength="8192" autocomplete="off" spellcheck="false" placeholder="Enter arguments from the trusted issuer"></textarea>
+<p id="reconcile-error" class="form-error" role="alert"></p>
+<button id="verify-receipt" type="submit">Verify receipt</button>
+</form>
+<button id="cancel-reconcile" class="outline" type="button">Cancel</button>
+</dialog>
+<footer class="shell">Firebreak / Agent authorization <a href="/guide">Read the integration guide →</a></footer>
+</body></html>

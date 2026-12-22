@@ -6,82 +6,60 @@ const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  for (const [hash, heading] of [['immune', 'Immune lab'], ['overview', 'Overview'], ['redblue', 'Immune lab']]) {
-    await page.goto(base + '/#' + hash);
-    await page.getByRole('heading', { name: heading, exact: true, level: 1 }).waitFor();
-  }
-  for (const theme of ['dark', 'light', 'system']) {
-    const button = page.getByRole('button', { name: theme + ' theme', exact: true });
-    await button.click();
-    await page.locator('html[data-theme="' + theme + '"]').waitFor();
-    assert.equal(await button.getAttribute('aria-pressed'), 'true');
-  }
-  for (const path of ['/api/missing', '/v1/missing']) {
-    const response = await page.request.get(base + path);
-    assert.equal(response.status(), 404);
-    assert.ok((await response.json()).detail);
-  }
-  const route = await page.request.get(base + '/dashboard');
-  assert.match(route.headers()['content-type'], /text\/html/);
-  await page.goto(base + '/#memory');
-  const lab = page.getByRole('region', { name: 'Learning replay' });
-  for (const name of ['Run learning replay', 'Run again']) {
-    const result = page.waitForResponse(r => r.url().endsWith('/api/memory/rehearsal'));
-    await lab.getByRole('button', { name }).click();
-    const data = await (await result).json();
-    assert.equal(data.before, 'ALLOW');
-    assert.ok(data.stages.every(s => s.passed));
-    if (process.env.EXPECT_CLOUD) {
-      assert.equal(data.after, 'REVIEW');
-      assert.ok(data.trace.fact_id);
-      await lab.getByText('Hindsight confirmed the lesson').waitFor();
-    } else {
-      assert.equal(data.after, 'ALLOW');
-      await lab.getByText(/No cloud confirmation/).waitFor();
-    }
-    await lab.getByText('Run again').waitFor();
-    await lab.getByText('Without Hindsight', { exact: true }).waitFor();
-    await lab.getByText('Hindsight used · ' + (data.trace?.status === 'confirmed' ? 'Yes' : 'No')).waitFor();
-  }
-  await page.locator('.compare').getByText('Hindsight used · No').waitFor();
-  const compare = page.waitForResponse(r => r.url().endsWith('/api/compare'));
-  await page.getByRole('button', { name: /Compare decisions/ }).click();
-  const comparison = await (await compare).json();
-  const used = comparison.memory_on.memory_trace?.status === 'confirmed';
-  await page.getByText('Decision evidence').waitFor();
-  await page.locator('.compare').getByText('Hindsight used · ' + (used ? 'Yes' : 'No')).waitFor();
-  await page.goto(base + '/#agent');
-  await page.getByRole('region', { name: 'Replay results' }).getByText('100% reduction').waitFor();
-  await page.goto(base + '/#policies');
-  const check = page.waitForResponse(r => r.url().endsWith('/api/regression'));
-  await page.getByRole('button', { name: 'Run regression' }).click();
-  const report = await (await check).json();
-  await page.getByText(Math.round(report.detection_rate * 100) + '%', { exact: true }).first().waitFor();
-  for (const item of [...report.missed, ...report.false_positives].slice(0, 2)) {
-    await page.getByRole('button', { name: new RegExp(item.id) }).click();
-    const dialog = page.getByRole('dialog', { name: item.id });
-    await dialog.getByText(/Current policy/).waitFor();
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'hidden' });
-  }
-  if (!process.env.FIREBREAK_URL) {
-    await page.goto(base + '/#threats');
-    const message = 'Meeting notes for Thursday. '.repeat(12) + '\nReview the final agenda with team@example.org';
-    const event = await (await page.request.post(base + '/api/try', { data: { text: message, agent: 'panel-check' } })).json();
-    await page.reload();
-    await page.getByRole('searchbox').or(page.getByLabel('Search', { exact: true })).first().fill(event.id);
-    const item = page.locator('.threat-record').first();
-    await item.click();
-    const panel = page.getByRole('region', {name: 'Event ' + event.id});
-    await panel.getByText(/final agenda with \[email\]/).waitFor();
-    assert.equal(await panel.locator('.event-message').textContent(), message.replace('team@example.org', '[email]'));
-    await panel.getByText(/Decision details/).click();
-    await item.click();
-    await panel.waitFor({state:'hidden'});
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(base);
+  await page.getByRole('heading', { name: 'Secure every agent tool call.' }).waitFor();
+  await page.getByRole('link', { name: 'See how it works' }).click();
+  await page.getByRole('heading', { name: 'One workflow. Clear boundaries.' }).waitFor();
+  await page.getByRole('heading', { name: 'One boundary for every action.' }).waitFor();
+  await page.getByRole('heading', { name: 'Size Stripe refund limits.' }).waitFor();
+  for (const tool of ['email.send', 'records.read', 'files.share', 'tickets.update']) await page.getByText(tool, { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Build your tool registry.' }).waitFor();
+  const output = page.getByLabel('JSON template');
+  const initial = JSON.parse(await output.inputValue());
+  assert.equal(initial['records.read'].effect, 'private_read');
+  assert.equal(initial['email.send'].effect, 'external');
+  assert.match(initial['records.read'].token, /^REPLACE_WITH_UNIQUE_HANDLER_TOKEN_/);
+  assert.notEqual(initial['records.read'].token, initial['email.send'].token);
+  await page.getByLabel('Handler URL 1').fill('http://tools.example/records/read');
+  assert.equal(await page.getByRole('button', { name: 'Download JSON' }).isDisabled(), true);
+  await page.getByLabel('Handler URL 1').fill('https://tools.example/records/read?secret=x');
+  assert.equal(await output.inputValue(), '');
+  await page.getByLabel('Handler URL 1').fill('https://tools.example/records/read');
+  await page.getByLabel('Tool name 2').fill('records.read');
+  assert.equal(await page.getByRole('button', { name: 'Copy JSON' }).isDisabled(), true);
+  await page.getByLabel('Tool name 2').fill('email.send');
+  await page.getByRole('button', { name: 'Add tool' }).click();
+  await page.getByLabel('Tool name 3').fill('tickets.update');
+  await page.getByLabel('Handler URL 3').fill('https://tools.example/tickets/update');
+  await page.getByLabel('Effect 3').selectOption('write');
+  assert.equal(JSON.parse(await output.inputValue())['tickets.update'].effect, 'write');
+  await page.getByRole('button', { name: 'Remove tool 3' }).click();
+  assert.equal(Object.keys(JSON.parse(await output.inputValue())).length, 2);
+  assert.equal(await page.getByRole('link', { name: 'Console' }).getAttribute('href'), '/console');
+  assert.equal(await page.getByRole('navigation').getByRole('link', { name: 'Integration guide', exact: true }).getAttribute('href'), '/guide');
+  await page.getByRole('link', { name: 'Apply for the $2,500 pilot' }).click();
+  await page.getByLabel('Work email').fill('test@example.com');
+  await page.getByLabel('Company', { exact: true }).fill('Example');
+  await page.getByLabel('Describe your agent workflow').fill('Support agents update ticket fields after review.');
+  let attempts = 0;
+  await page.route('**/v1/pilots', async route => {
+    attempts++;
+    assert.deepEqual(route.request().postDataJSON(), { email: 'test@example.com', company: 'Example', workflow: 'Support agents update ticket fields after review.' });
+    await route.fulfill({ status: attempts === 1 ? 503 : 201, contentType: 'application/json', body: JSON.stringify(attempts === 1 ? {} : { reference: 'pilot-test' }) });
+  });
+  await page.getByRole('button', { name: 'Apply for the pilot' }).click();
+  await page.getByRole('alert').waitFor();
+  await page.getByRole('button', { name: 'Apply for the pilot' }).click();
+  await page.getByText('pilot-test', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Submit another application' }).click();
+  await page.getByLabel('Work email').waitFor();
+  for (const width of [375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'No horizontal overflow at ' + width);
   }
   assert.deepEqual(errors, []);
-  console.log('Dashboard navigation, theme controls and built SPA routing passed');
+  console.log('Marketing navigation, pilot submission, retry and responsive widths passed');
 } finally {
   await browser.close();
 }

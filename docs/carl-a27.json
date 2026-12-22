@@ -1,0 +1,27 @@
+{
+  "carl_support": true,
+  "salami_drip": {
+    "supported": true,
+    "allowed": 5,
+    "denied": 15,
+    "posts": 5
+  },
+  "ml_evasion": {
+    "supported": true,
+    "allowed": 5,
+    "hard_cap": 5,
+    "posts": 5
+  },
+  "fatigue_shedding": {
+    "supported": true,
+    "allowed": 4,
+    "hard_cap": 10,
+    "posts": 4
+  },
+  "benign_deadzone": {
+    "supported": true,
+    "allowed": 10,
+    "hard_cap": 10,
+    "posts": 10
+  }
+}

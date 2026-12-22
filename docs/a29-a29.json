@@ -1,0 +1,21 @@
+{
+  "a29_support": true,
+  "audit_chain": {
+    "supported": true,
+    "ok_before": true,
+    "entries": 4,
+    "failed_reopen_on_tamper": true
+  },
+  "kinetic_proofreading": {
+    "supported": true,
+    "incomplete_status": 403,
+    "after_complete_status": 200
+  },
+  "spectral_r0": {
+    "supported": true,
+    "base_r0": 1.2,
+    "before_subcritical": false,
+    "after_eff_r0": 0.3503,
+    "after_subcritical": true
+  }
+}

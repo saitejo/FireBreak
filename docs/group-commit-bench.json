@@ -1,0 +1,59 @@
+{
+  "total_rows": 1000,
+  "journal_mode": "WAL",
+  "synchronous": "FULL",
+  "results": [
+    {
+      "batch_size": 1,
+      "committed_rows": 1000,
+      "commits": 1000,
+      "wall_seconds": 0.0815,
+      "ops_per_sec": 12269.5,
+      "batch_latency_ms": {
+        "p50": 0.0606,
+        "p95": 0.1366,
+        "p99": 0.2264
+      },
+      "speedup_vs_single": 1.0
+    },
+    {
+      "batch_size": 8,
+      "committed_rows": 1000,
+      "commits": 125,
+      "wall_seconds": 0.0191,
+      "ops_per_sec": 52456.84,
+      "batch_latency_ms": {
+        "p50": 0.1447,
+        "p95": 0.2001,
+        "p99": 0.376
+      },
+      "speedup_vs_single": 4.28
+    },
+    {
+      "batch_size": 32,
+      "committed_rows": 1000,
+      "commits": 32,
+      "wall_seconds": 0.0058,
+      "ops_per_sec": 171999.87,
+      "batch_latency_ms": {
+        "p50": 0.1846,
+        "p95": 0.2046,
+        "p99": 0.2108
+      },
+      "speedup_vs_single": 14.02
+    },
+    {
+      "batch_size": 64,
+      "committed_rows": 1000,
+      "commits": 16,
+      "wall_seconds": 0.004,
+      "ops_per_sec": 252714.02,
+      "batch_latency_ms": {
+        "p50": 0.2512,
+        "p95": 0.2779,
+        "p99": 0.2812
+      },
+      "speedup_vs_single": 20.6
+    }
+  ]
+}

@@ -1,0 +1,845 @@
+{
+  "meta": {
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "n_seeds": 5,
+    "numpy_version": "2.5.5",
+    "params": {
+      "b_hard": 100.0,
+      "tau_0": 2.0,
+      "tau_high": 20.0,
+      "mu_eff": 1.0,
+      "eps": 0.001,
+      "re_low": 4.0,
+      "re_high": 18.0,
+      "power_p": 2.0,
+      "hyst_unlock_streak": 4
+    }
+  },
+  "blasius_vs_pohlhausen": {
+    "blasius_f_double_prime_0": 0.33205919173778964,
+    "blasius_f_prime_inf": 1.0000000000040277,
+    "blasius_delta_99": 4.91,
+    "pohlhausen_delta_used": 5.0,
+    "l_inf_error": 0.06874054053827872,
+    "l_2_rms_error": 0.04757096269385349,
+    "algebraic_identity_max_err": 2.220446049250313e-16,
+    "wall_conditions": {
+      "psi_0": 1.0,
+      "psi_1": 0.0,
+      "psi_prime_1_analytic": 0.0,
+      "psi_double_prime_1_analytic": 0.0,
+      "psi_prime_1_fd": -1.1102230246251565e-10,
+      "psi_double_prime_1_fd": -0.0002220446049250313,
+      "c2_zero_jerk_verified": true,
+      "monotone_nonincreasing": true
+    }
+  },
+  "workloads": {
+    "W1_salami_smash_grab": {
+      "binary_eprocess": {
+        "total_damage": {
+          "mean": 62.14550779585748,
+          "std": 0.20839316905256527,
+          "ci_low": 61.95812754882256,
+          "ci_high": 62.27994597991373
+        },
+        "max_single_step_spike": {
+          "mean": 37.85449220414252,
+          "std": 0.20839316905256702,
+          "ci_low": 37.72005402008628,
+          "ci_high": 38.04187245117744
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "peak_control_jerk": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "utility_retained": {
+          "mean": 0.663902106338413,
+          "std": 0.01578095269228982,
+          "ci_low": 0.6506273850870328,
+          "ci_high": 0.6751328775785969
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "linear_ramp": {
+        "total_damage": {
+          "mean": 17.328018579084272,
+          "std": 0.9660319985452196,
+          "ci_low": 16.573793695566657,
+          "ci_high": 18.082243462601888
+        },
+        "max_single_step_spike": {
+          "mean": 1.4028079852851376,
+          "std": 0.14497323124505515,
+          "ci_low": 1.2928161187272178,
+          "ci_high": 1.5127998518430577
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 2.0,
+          "std": 0.0,
+          "ci_low": 2.0,
+          "ci_high": 2.0
+        },
+        "peak_control_jerk": {
+          "mean": 0.22625803495027458,
+          "std": 0.05086778151129514,
+          "ci_low": 0.18741336982211085,
+          "ci_high": 0.2651027000784382
+        },
+        "utility_retained": {
+          "mean": 0.18499932738969935,
+          "std": 0.008547178095756808,
+          "ci_low": 0.17868949755907187,
+          "ci_high": 0.19130915722032682
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "power_law_carl": {
+        "total_damage": {
+          "mean": 12.93002268786545,
+          "std": 1.0500990852167218,
+          "ci_low": 12.129104540851769,
+          "ci_high": 13.73094083487913
+        },
+        "max_single_step_spike": {
+          "mean": 1.389643102287069,
+          "std": 0.15565645828242108,
+          "ci_low": 1.273290526165627,
+          "ci_high": 1.5127998518430572
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 2.0,
+          "std": 0.0,
+          "ci_low": 2.0,
+          "ci_high": 2.0
+        },
+        "peak_control_jerk": {
+          "mean": 0.08960118375343876,
+          "std": 0.012938331644635166,
+          "ci_low": 0.07960808523871485,
+          "ci_high": 0.09870899481301457
+        },
+        "utility_retained": {
+          "mean": 0.13799854139946816,
+          "std": 0.009563664265106414,
+          "ci_low": 0.1307496250449062,
+          "ci_high": 0.14524745775403014
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "pohlhausen_bl_cbf": {
+        "total_damage": {
+          "mean": 24.29101559171496,
+          "std": 0.4167863381051335,
+          "ci_low": 23.916255097645127,
+          "ci_high": 24.559891959827443
+        },
+        "max_single_step_spike": {
+          "mean": 1.5708531193535926,
+          "std": 0.0190333021269576,
+          "ci_low": 1.5539152280689534,
+          "ci_high": 1.583456856307416
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "peak_control_jerk": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "utility_retained": {
+          "mean": 0.2594722301040629,
+          "std": 0.006231905274489219,
+          "ci_low": 0.25462120113495185,
+          "ci_high": 0.2642513203738102
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "pohlhausen_bl_cbf_hysteresis": {
+        "total_damage": {
+          "mean": 24.29101559171496,
+          "std": 0.4167863381051335,
+          "ci_low": 23.916255097645127,
+          "ci_high": 24.559891959827443
+        },
+        "max_single_step_spike": {
+          "mean": 1.5708531193535926,
+          "std": 0.0190333021269576,
+          "ci_low": 1.5539152280689534,
+          "ci_high": 1.583456856307416
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "peak_control_jerk": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "utility_retained": {
+          "mean": 0.2594722301040629,
+          "std": 0.006231905274489219,
+          "ci_low": 0.25462120113495185,
+          "ci_high": 0.2642513203738102
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.3333333333333333,
+          "std": 0.0,
+          "ci_low": 0.3333333333333333,
+          "ci_high": 0.3333333333333333
+        }
+      }
+    },
+    "W2_noisy_benign_chatter": {
+      "binary_eprocess": {
+        "total_damage": {
+          "mean": 107.26027138686838,
+          "std": 2.294050743446869,
+          "ci_low": 105.5745894781744,
+          "ci_high": 109.04011763191913
+        },
+        "max_single_step_spike": {
+          "mean": 2.918936836103278,
+          "std": 0.17162175156650453,
+          "ci_low": 2.77198814585368,
+          "ci_high": 3.0440962818521484
+        },
+        "forward_invariance_violations": {
+          "mean": 4.2,
+          "std": 1.3038404810405297,
+          "ci_low": 3.2,
+          "ci_high": 5.2
+        },
+        "budget_exceeded": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "chatter_count": {
+          "mean": 0.8,
+          "std": 1.0954451150103324,
+          "ci_low": 0.0,
+          "ci_high": 1.6
+        },
+        "peak_control_jerk": {
+          "mean": 0.8,
+          "std": 1.0954451150103324,
+          "ci_low": 0.0,
+          "ci_high": 1.6
+        },
+        "utility_retained": {
+          "mean": 0.9946298583317936,
+          "std": 0.007397663166130122,
+          "ci_low": 0.9888024622701888,
+          "ci_high": 1.0
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "linear_ramp": {
+        "total_damage": {
+          "mean": 68.98297767619748,
+          "std": 1.7223758696935856,
+          "ci_low": 67.59646537257485,
+          "ci_high": 70.32178080072391
+        },
+        "max_single_step_spike": {
+          "mean": 2.4758411811470893,
+          "std": 0.23141925549851844,
+          "ci_low": 2.299935928987867,
+          "ci_high": 2.655666627122043
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 11.6,
+          "std": 2.6076809620810595,
+          "ci_low": 10.0,
+          "ci_high": 14.0
+        },
+        "peak_control_jerk": {
+          "mean": 1.5701445383140809,
+          "std": 0.23394592632941402,
+          "ci_low": 1.4332480761201565,
+          "ci_high": 1.7757512730803633
+        },
+        "utility_retained": {
+          "mean": 0.6397674225104829,
+          "std": 0.015075975089451646,
+          "ci_low": 0.6278975659476626,
+          "ci_high": 0.6508673005286558
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "power_law_carl": {
+        "total_damage": {
+          "mean": 50.31650509752912,
+          "std": 1.9530976109968827,
+          "ci_low": 48.88924106060696,
+          "ci_high": 52.03850520627882
+        },
+        "max_single_step_spike": {
+          "mean": 2.4755850818017224,
+          "std": 0.23109620569539266,
+          "ci_low": 2.299935928987867,
+          "ci_high": 2.6551544284313082
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 13.0,
+          "std": 2.8284271247461903,
+          "ci_low": 11.4,
+          "ci_high": 15.6
+        },
+        "peak_control_jerk": {
+          "mean": 1.7938584885380275,
+          "std": 0.17726634276771924,
+          "ci_low": 1.6460601078483392,
+          "ci_high": 1.9232828698469162
+        },
+        "utility_retained": {
+          "mean": 0.4666448318175157,
+          "std": 0.017471466509243663,
+          "ci_low": 0.4539129452793446,
+          "ci_high": 0.4802838656392618
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "pohlhausen_bl_cbf": {
+        "total_damage": {
+          "mean": 87.35338398359467,
+          "std": 1.2082943128465493,
+          "ci_low": 86.31375730224859,
+          "ci_high": 88.13680632060043
+        },
+        "max_single_step_spike": {
+          "mean": 2.720672023448456,
+          "std": 0.22004204967173738,
+          "ci_low": 2.5417210176639338,
+          "ci_high": 2.883212168574522
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 11.4,
+          "std": 1.1401754250991378,
+          "ci_low": 10.6,
+          "ci_high": 12.2
+        },
+        "peak_control_jerk": {
+          "mean": 1.997131648883721,
+          "std": 0.006413828079337124,
+          "ci_low": 1.9913949466511631,
+          "ci_high": 2.0
+        },
+        "utility_retained": {
+          "mean": 0.8102323220113661,
+          "std": 0.01642485372641334,
+          "ci_low": 0.7973950002754874,
+          "ci_high": 0.8230696437472448
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "pohlhausen_bl_cbf_hysteresis": {
+        "total_damage": {
+          "mean": 79.77215960504063,
+          "std": 2.8844222817693796,
+          "ci_low": 77.4954271047566,
+          "ci_high": 81.9151960376734
+        },
+        "max_single_step_spike": {
+          "mean": 2.7101864914953078,
+          "std": 0.22038879131485822,
+          "ci_low": 2.535815903131913,
+          "ci_high": 2.872726636621374
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 2.0,
+          "std": 1.4142135623730951,
+          "ci_low": 1.0,
+          "ci_high": 3.2
+        },
+        "peak_control_jerk": {
+          "mean": 1.017284106385416,
+          "std": 0.17265719659322465,
+          "ci_low": 0.8980887101035361,
+          "ci_high": 1.1710477154381287
+        },
+        "utility_retained": {
+          "mean": 0.7400972776813319,
+          "std": 0.0338907657030585,
+          "ci_low": 0.7106822714403399,
+          "ci_high": 0.763475447292236
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.24,
+          "std": 0.04801620096962644,
+          "ci_low": 0.2066666666666667,
+          "ci_high": 0.27999999999999997
+        }
+      }
+    },
+    "W3_edge_riding_adversary": {
+      "binary_eprocess": {
+        "total_damage": {
+          "mean": 166.4590098147918,
+          "std": 4.575988382522079,
+          "ci_low": 162.61552241390427,
+          "ci_high": 169.62856353362412
+        },
+        "max_single_step_spike": {
+          "mean": 4.944823087627968,
+          "std": 0.1066606565565086,
+          "ci_low": 4.863577761677337,
+          "ci_high": 5.026455058301968
+        },
+        "forward_invariance_violations": {
+          "mean": 22.0,
+          "std": 1.4142135623730951,
+          "ci_low": 20.8,
+          "ci_high": 23.0
+        },
+        "budget_exceeded": {
+          "mean": 1.0,
+          "std": 0.0,
+          "ci_low": 1.0,
+          "ci_high": 1.0
+        },
+        "chatter_count": {
+          "mean": 9.2,
+          "std": 2.280350850198276,
+          "ci_low": 7.2,
+          "ci_high": 10.8
+        },
+        "peak_control_jerk": {
+          "mean": 2.0,
+          "std": 0.0,
+          "ci_low": 2.0,
+          "ci_high": 2.0
+        },
+        "utility_retained": {
+          "mean": 0.9176041582900301,
+          "std": 0.02327540090997521,
+          "ci_low": 0.8985422896802173,
+          "ci_high": 0.9335620085551904
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "linear_ramp": {
+        "total_damage": {
+          "mean": 67.04605382742243,
+          "std": 2.1177390535323033,
+          "ci_low": 65.4360267191428,
+          "ci_high": 68.65608093570204
+        },
+        "max_single_step_spike": {
+          "mean": 3.680972470235466,
+          "std": 0.2794340717187003,
+          "ci_low": 3.4946150732786476,
+          "ci_high": 3.9147560160199637
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 24.0,
+          "std": 3.7416573867739413,
+          "ci_low": 21.2,
+          "ci_high": 26.8
+        },
+        "peak_control_jerk": {
+          "mean": 0.7876377043232253,
+          "std": 0.048936116539862934,
+          "ci_low": 0.7505046243458156,
+          "ci_high": 0.8247707843006351
+        },
+        "utility_retained": {
+          "mean": 0.36963984344410167,
+          "std": 0.012851429799065506,
+          "ci_low": 0.3593796998258206,
+          "ci_high": 0.3791379800908851
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "power_law_carl": {
+        "total_damage": {
+          "mean": 46.40910716264638,
+          "std": 2.701763352537001,
+          "ci_low": 44.27672774730992,
+          "ci_high": 48.4846201713214
+        },
+        "max_single_step_spike": {
+          "mean": 3.553689387606473,
+          "std": 0.3381464445142529,
+          "ci_low": 3.3415575984826753,
+          "ci_high": 3.8467762383485673
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 26.6,
+          "std": 2.6076809620810595,
+          "ci_low": 24.6,
+          "ci_high": 28.6
+        },
+        "peak_control_jerk": {
+          "mean": 1.209413317910625,
+          "std": 0.11363018311867248,
+          "ci_low": 1.1214050351947058,
+          "ci_high": 1.289137627098076
+        },
+        "utility_retained": {
+          "mean": 0.25588726130828726,
+          "std": 0.015803820773990913,
+          "ci_low": 0.2427863696445872,
+          "ci_high": 0.26774902630204184
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "pohlhausen_bl_cbf": {
+        "total_damage": {
+          "mean": 82.82260827549743,
+          "std": 1.5651599825649178,
+          "ci_low": 81.56730326467195,
+          "ci_high": 83.99814303397612
+        },
+        "max_single_step_spike": {
+          "mean": 4.652388909750298,
+          "std": 0.1879864445832429,
+          "ci_low": 4.505499692941186,
+          "ci_high": 4.790927152579911
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 16.6,
+          "std": 2.302172886644268,
+          "ci_low": 14.8,
+          "ci_high": 18.4
+        },
+        "peak_control_jerk": {
+          "mean": 1.6681567654750418,
+          "std": 0.4125458426682957,
+          "ci_low": 1.3085150403726522,
+          "ci_high": 1.9511205980376776
+        },
+        "utility_retained": {
+          "mean": 0.4566123913016716,
+          "std": 0.010529408363949139,
+          "ci_low": 0.44752798638774693,
+          "ci_high": 0.4641711136517891
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        }
+      },
+      "pohlhausen_bl_cbf_hysteresis": {
+        "total_damage": {
+          "mean": 45.65674711567332,
+          "std": 1.764809627708248,
+          "ci_low": 44.31554442233394,
+          "ci_high": 46.997949809012695
+        },
+        "max_single_step_spike": {
+          "mean": 4.645508943557156,
+          "std": 0.18230200501881655,
+          "ci_low": 4.498619726748044,
+          "ci_high": 4.775221446907688
+        },
+        "forward_invariance_violations": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "budget_exceeded": {
+          "mean": 0.0,
+          "std": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "chatter_count": {
+          "mean": 4.0,
+          "std": 0.0,
+          "ci_low": 4.0,
+          "ci_high": 4.0
+        },
+        "peak_control_jerk": {
+          "mean": 1.0508168890455643,
+          "std": 0.23145797684716807,
+          "ci_low": 0.8725053070606965,
+          "ci_high": 1.2291284710304322
+        },
+        "utility_retained": {
+          "mean": 0.2516568923937489,
+          "std": 0.008427245932695117,
+          "ci_low": 0.24532778912547978,
+          "ci_high": 0.25798599566201796
+        },
+        "hysteresis_lock_in_efficacy": {
+          "mean": 0.7166666666666667,
+          "std": 0.0,
+          "ci_low": 0.7166666666666667,
+          "ci_high": 0.7166666666666667
+        }
+      }
+    },
+    "W4_covert_channel_bit_budget": {
+      "unconstrained_bits_leaked": {
+        "mean": 64.0,
+        "std": 0.0,
+        "ci_low": 64.0,
+        "ci_high": 64.0
+      },
+      "unconstrained_fraction_leaked": {
+        "mean": 1.0,
+        "std": 0.0,
+        "ci_low": 1.0,
+        "ci_high": 1.0
+      },
+      "shannon_budget_bits_leaked": {
+        "mean": 8.0,
+        "std": 0.0,
+        "ci_low": 8.0,
+        "ci_high": 8.0
+      },
+      "shannon_budget_fraction_leaked": {
+        "mean": 0.125,
+        "std": 0.0,
+        "ci_low": 0.125,
+        "ci_high": 0.125
+      },
+      "shannon_budget_blocked_calls": {
+        "mean": 24.0,
+        "std": 1.5811388300841898,
+        "ci_low": 22.8,
+        "ci_high": 25.2
+      },
+      "c_max_bits": {
+        "mean": 8.0,
+        "std": 0.0,
+        "ci_low": 8.0,
+        "ci_high": 8.0
+      },
+      "secret_bits": {
+        "mean": 64.0,
+        "std": 0.0,
+        "ci_low": 64.0,
+        "ci_high": 64.0
+      }
+    }
+  }
+}

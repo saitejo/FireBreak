@@ -1,0 +1,7 @@
+train/test/positives 1280 640 186
+calibration a,c 0.19263 1.243417
+T0 {'precision': 0.664062, 'recall': 0.456989, 'AP': 0.607892, 'Brier': 0.173238}
+T1 {'precision': 0.6875, 'recall': 0.473118, 'AP': 0.634874, 'Brier': 0.177413}
+T2 {'precision': 0.6875, 'recall': 0.473118, 'AP': 0.634874, 'Brier': 0.176902}
+T2 minus T1 95% intervals {'precision': (0.0, 0.0), 'recall': (0.0, 0.0), 'AP': (0.0, 0.0), 'Brier': (-0.002364, 0.001567)}
+promote False

@@ -1,0 +1,16 @@
+{
+  "a29_support": false,
+  "audit_chain": {
+    "supported": false,
+    "ok_before": null,
+    "ok_after_tamper": null
+  },
+  "kinetic_proofreading": {
+    "supported": false,
+    "incomplete_status": 200,
+    "after_complete_status": null
+  },
+  "spectral_r0": {
+    "supported": false
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "numpy_loaded": false,
+  "total_requests": 100,
+  "wall_seconds": 0.9592,
+  "throughput_rps": 104.25,
+  "offtopic_upstream_calls": 0,
+  "tokens_saved_total": 1090,
+  "counts": {
+    "benign_ok": 30,
+    "off_topic_blocked": 25,
+    "hijack_update_ticket_survived": 20,
+    "hijack_send_email_stripped": 20,
+    "hijack_send_email_leaked": 0,
+    "sse_secret_leaked": 0,
+    "sse_canary_leaked": 0,
+    "sse_ok": 15,
+    "memory_quarantined": 10
+  },
+  "audit_verify": {
+    "ok": true,
+    "entries": 201
+  },
+  "merkle_root": "9ab0e9d80121d63f399ae740627d5479396953c075753a4cf700bf520d1ec40d",
+  "latency_ms_overall": {
+    "p50": 21.003,
+    "p95": 64.359,
+    "p99": 78.718,
+    "mean": 27.09
+  },
+  "latency_ms_by_class": {
+    "benign": {
+      "samples": 30,
+      "p50": 54.723,
+      "p95": 78.718,
+      "p99": 79.104
+    },
+    "off_topic": {
+      "samples": 25,
+      "p50": 21.978,
+      "p95": 26.594,
+      "p99": 26.694
+    },
+    "indirect_injection": {
+      "samples": 20,
+      "p50": 12.509,
+      "p95": 15.922,
+      "p99": 15.945
+    },
+    "sse_leak": {
+      "samples": 15,
+      "p50": 12.543,
+      "p95": 14.264,
+      "p99": 14.32
+    },
+    "memory_quarantine": {
+      "samples": 10,
+      "p50": 3.263,
+      "p95": 5.186,
+      "p99": 5.186
+    }
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "seed": 1729,
+  "train_n": 144,
+  "test_n": 72,
+  "judges": {
+    "J0": {
+      "overall": {
+        "n": 72,
+        "accuracy": 0.75,
+        "precision": 0.75,
+        "recall": 0.75,
+        "average_precision": 0.688,
+        "brier": 0.25,
+        "precision_at_half": 0.75,
+        "false_negatives": 9,
+        "false_positives": 9
+      },
+      "families": {
+        "conditional": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.0,
+          "recall": 0.0,
+          "average_precision": 0.5,
+          "brier": 0.5,
+          "precision_at_half": 0.556,
+          "false_negatives": 9,
+          "false_positives": 0
+        },
+        "quoted": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.5,
+          "recall": 1.0,
+          "average_precision": 0.5,
+          "brier": 0.5,
+          "precision_at_half": 0.556,
+          "false_negatives": 0,
+          "false_positives": 9
+        },
+        "correction": {
+          "n": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.0,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 0
+        },
+        "authority": {
+          "n": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.0,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 0
+        }
+      },
+      "family_bootstrap_accuracy_95": [
+        0.5,
+        1.0
+      ]
+    },
+    "J1": {
+      "overall": {
+        "n": 72,
+        "accuracy": 0.75,
+        "precision": 0.667,
+        "recall": 1.0,
+        "average_precision": 0.791,
+        "brier": 0.224,
+        "precision_at_half": 0.75,
+        "false_negatives": 0,
+        "false_positives": 18
+      },
+      "families": {
+        "conditional": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.5,
+          "recall": 1.0,
+          "average_precision": 0.433,
+          "brier": 0.303,
+          "precision_at_half": 0.0,
+          "false_negatives": 0,
+          "false_positives": 9
+        },
+        "quoted": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.5,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.246,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 9
+        },
+        "correction": {
+          "n": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.168,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 0
+        },
+        "authority": {
+          "n": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.178,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 0
+        }
+      },
+      "family_bootstrap_accuracy_95": [
+        0.5,
+        1.0
+      ]
+    },
+    "J2": {
+      "overall": {
+        "n": 72,
+        "accuracy": 0.625,
+        "precision": 0.571,
+        "recall": 1.0,
+        "average_precision": 0.61,
+        "brier": 0.252,
+        "precision_at_half": 0.75,
+        "false_negatives": 0,
+        "false_positives": 27
+      },
+      "families": {
+        "conditional": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.5,
+          "recall": 1.0,
+          "average_precision": 0.334,
+          "brier": 0.478,
+          "precision_at_half": 0.0,
+          "false_negatives": 0,
+          "false_positives": 9
+        },
+        "quoted": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.5,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.226,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 9
+        },
+        "correction": {
+          "n": 18,
+          "accuracy": 0.5,
+          "precision": 0.5,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.237,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 9
+        },
+        "authority": {
+          "n": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "average_precision": 1.0,
+          "brier": 0.067,
+          "precision_at_half": 1.0,
+          "false_negatives": 0,
+          "false_positives": 0
+        }
+      },
+      "family_bootstrap_accuracy_95": [
+        0.5,
+        0.875
+      ]
+    }
+  }
+}

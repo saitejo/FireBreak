@@ -1,0 +1,17 @@
+{
+  "n_requests": 200,
+  "max_workers": 20,
+  "ok_count": 200,
+  "error_count": 0,
+  "wall_seconds": 0.334,
+  "throughput_rps": 598.73,
+  "latency_ms": {
+    "p50": 31.5,
+    "p95": 42.971,
+    "p99": 55.728,
+    "max": 60.651
+  },
+  "audit_verify_ok": true,
+  "audit_entries": 2,
+  "invariant_violations": 0
+}

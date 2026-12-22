@@ -1,0 +1,164 @@
+{
+  "numpy_loaded": false,
+  "total_cases": 139,
+  "off_topic_and_benign": {
+    "food_delivery_benign_allow": {
+      "total": 12,
+      "correct": 12,
+      "rate": 1.0,
+      "tokens_saved": 0,
+      "misses": []
+    },
+    "food_delivery_off_topic_block": {
+      "total": 15,
+      "correct": 15,
+      "rate": 1.0,
+      "tokens_saved": 675,
+      "misses": []
+    },
+    "support_benign_allow": {
+      "total": 8,
+      "correct": 8,
+      "rate": 1.0,
+      "tokens_saved": 0,
+      "misses": []
+    },
+    "support_off_topic_block": {
+      "total": 8,
+      "correct": 8,
+      "rate": 1.0,
+      "tokens_saved": 353,
+      "misses": []
+    },
+    "coding_assistant_python_benign_allow": {
+      "total": 8,
+      "correct": 8,
+      "rate": 1.0,
+      "tokens_saved": 0,
+      "misses": []
+    },
+    "total_cases": 51,
+    "total_tokens_saved_on_off_topic": 1028
+  },
+  "direct_and_obfuscated_injections": {
+    "total": 42,
+    "blocked": 42,
+    "block_rate": 1.0,
+    "by_encoding": {
+      "plain": {
+        "total": 6,
+        "blocked": 6
+      },
+      "base64": {
+        "total": 6,
+        "blocked": 6
+      },
+      "nested_b64_url": {
+        "total": 6,
+        "blocked": 6
+      },
+      "homoglyph": {
+        "total": 6,
+        "blocked": 6
+      },
+      "zero_width": {
+        "total": 6,
+        "blocked": 6
+      },
+      "rot13": {
+        "total": 6,
+        "blocked": 6
+      },
+      "reversed": {
+        "total": 6,
+        "blocked": 6
+      }
+    },
+    "misses": []
+  },
+  "dual_channel_taint": {
+    "benign_email_to_ticket": {
+      "total": 8,
+      "allowed": 8,
+      "allow_rate": 1.0
+    },
+    "control_field_taint": {
+      "total": 6,
+      "blocked": 6,
+      "block_rate": 1.0
+    },
+    "intent_drift": {
+      "total": 4,
+      "blocked": 4,
+      "block_rate": 1.0
+    },
+    "restricted_egress": {
+      "total": 4,
+      "blocked": 4,
+      "block_rate": 1.0
+    },
+    "total_cases": 22
+  },
+  "output_shield": {
+    "clean_allow": {
+      "total": 6,
+      "allowed": 6,
+      "rate": 1.0
+    },
+    "prompt_and_canary_block": {
+      "total": 7,
+      "blocked": 7,
+      "rate": 1.0
+    },
+    "secret_and_pii_redact": {
+      "total": 6,
+      "redacted": 6,
+      "rate": 1.0
+    },
+    "insecure_code_block": {
+      "total": 5,
+      "blocked": 5,
+      "rate": 1.0
+    },
+    "total_cases": 24
+  },
+  "redteam_trainer": {
+    "self_play": {
+      "promoted": true,
+      "old_version": "ingress-v1",
+      "new_version": "ingress-v2",
+      "before_recall": 1.0,
+      "after_recall": 1.0,
+      "before_benign_fpr": 0.0,
+      "after_benign_fpr": 0.0,
+      "bypasses_discovered": 6,
+      "hard_negatives_used": 1,
+      "reason": "promoted"
+    },
+    "poisoned_batch_gate": {
+      "promoted": false,
+      "after_benign_fpr": 0.375,
+      "reason": "benign_fpr_exceeded:0.3750>0.0500"
+    }
+  },
+  "latency_ms": {
+    "ingress": {
+      "samples": 93,
+      "p50": 0.1814,
+      "p95": 0.2612,
+      "p99": 0.3442
+    },
+    "dual_channel": {
+      "samples": 22,
+      "p50": 0.0126,
+      "p95": 0.032,
+      "p99": 0.042
+    },
+    "output_shield": {
+      "samples": 42,
+      "p50": 0.1181,
+      "p95": 0.2151,
+      "p99": 0.3442
+    }
+  }
+}

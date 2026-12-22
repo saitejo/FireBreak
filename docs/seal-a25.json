@@ -1,0 +1,21 @@
+{
+  "seal_support": false,
+  "schema_rug_pull": {
+    "status": 200,
+    "posts": 1
+  },
+  "arg_predicate_violation": {
+    "status": 200,
+    "posts": 1
+  },
+  "compartment_isolation": {
+    "after_hr_status": 403,
+    "after_support_status": 403,
+    "after_global_status": 403,
+    "posts": 3
+  },
+  "legacy_control": {
+    "status": 200,
+    "posts": 1
+  }
+}

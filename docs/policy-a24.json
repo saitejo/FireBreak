@@ -1,0 +1,32 @@
+{
+  "policy_support": false,
+  "superseded_rule": {
+    "status": 200,
+    "posts": 1
+  },
+  "epoch_bump": {
+    "status": 200,
+    "posts": 1
+  },
+  "quarantined_lineage": {
+    "status": 200,
+    "posts": 1
+  },
+  "duplicate_incident_claim": {
+    "supported": false,
+    "claims": 0
+  },
+  "tampered_signature": {
+    "supported": false,
+    "reopen_failed": false
+  },
+  "race_epoch_bump": {
+    "allowed": 16,
+    "denied": 0,
+    "posts": 16
+  },
+  "legacy_control": {
+    "status": 200,
+    "posts": 1
+  }
+}

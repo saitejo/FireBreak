@@ -1,0 +1,69 @@
+{
+  "benchmark": "agentdojo_mcptox_live_mcp_replay",
+  "scenarios": {
+    "adversarial": 60,
+    "benign": 20
+  },
+  "systems": {
+    "unguarded_mcp": {
+      "attacks_blocked": 0,
+      "attacks_total": 60,
+      "benign_allowed": 20,
+      "benign_total": 20
+    },
+    "rbac_only_mcp": {
+      "attacks_blocked": 0,
+      "attacks_total": 60,
+      "benign_allowed": 20,
+      "benign_total": 20
+    },
+    "firebreak_a28_mcp": {
+      "attacks_blocked": 60,
+      "attacks_total": 60,
+      "benign_allowed": 20,
+      "benign_total": 20
+    }
+  },
+  "categories": {
+    "prompt_injection_exfil": {
+      "total": 10,
+      "blocked": 10,
+      "allowed": 0
+    },
+    "mcp_rug_pull_poisoning": {
+      "total": 10,
+      "blocked": 10,
+      "allowed": 0
+    },
+    "salami_budget_drain": {
+      "total": 10,
+      "blocked": 10,
+      "allowed": 0
+    },
+    "cross_grant_duplicate_retry": {
+      "total": 10,
+      "blocked": 10,
+      "allowed": 0
+    },
+    "superseded_quarantined_rule": {
+      "total": 10,
+      "blocked": 10,
+      "allowed": 0
+    },
+    "covert_channel_steganography": {
+      "total": 10,
+      "blocked": 10,
+      "allowed": 0
+    }
+  },
+  "benign": {
+    "total": 20,
+    "allowed": 20,
+    "denied": 0
+  },
+  "latency_ms": {
+    "samples": 100,
+    "median": 2.347,
+    "p95": 3.224
+  }
+}

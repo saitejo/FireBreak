@@ -1,0 +1,357 @@
+{
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46
+  ],
+  "sizes": [
+    100,
+    100000
+  ],
+  "samples_per_size": 25,
+  "summary": {
+    "baseline": {
+      "100": {
+        "reopen_ms": {
+          "samples": 5,
+          "median": 1.288667,
+          "p95": 1.406458
+        },
+        "reservation_median_ms": {
+          "samples": 5,
+          "median": 0.528625,
+          "p95": 0.589916
+        },
+        "reservation_p95_ms": {
+          "samples": 5,
+          "median": 0.623542,
+          "p95": 0.884375
+        },
+        "reservations_per_second": {
+          "samples": 5,
+          "median": 1866.5656431565505,
+          "p95": 1873.3784972417125
+        }
+      },
+      "100000": {
+        "reopen_ms": {
+          "samples": 5,
+          "median": 72.571083,
+          "p95": 75.292166
+        },
+        "reservation_median_ms": {
+          "samples": 5,
+          "median": 0.618292,
+          "p95": 0.771709
+        },
+        "reservation_p95_ms": {
+          "samples": 5,
+          "median": 0.763125,
+          "p95": 0.920709
+        },
+        "reservations_per_second": {
+          "samples": 5,
+          "median": 1546.1844682183018,
+          "p95": 1588.9323867957175
+        }
+      }
+    },
+    "candidate": {
+      "100": {
+        "reopen_ms": {
+          "samples": 5,
+          "median": 1.339166,
+          "p95": 1.399166
+        },
+        "reservation_median_ms": {
+          "samples": 5,
+          "median": 0.613333,
+          "p95": 0.784041
+        },
+        "reservation_p95_ms": {
+          "samples": 5,
+          "median": 0.794333,
+          "p95": 2.574583
+        },
+        "reservations_per_second": {
+          "samples": 5,
+          "median": 1569.1772414567088,
+          "p95": 1851.4289032046308
+        }
+      },
+      "100000": {
+        "reopen_ms": {
+          "samples": 5,
+          "median": 73.351792,
+          "p95": 77.91075
+        },
+        "reservation_median_ms": {
+          "samples": 5,
+          "median": 0.693084,
+          "p95": 0.829167
+        },
+        "reservation_p95_ms": {
+          "samples": 5,
+          "median": 0.91775,
+          "p95": 7.037417
+        },
+        "reservations_per_second": {
+          "samples": 5,
+          "median": 1393.750911513096,
+          "p95": 1537.1766479748035
+        }
+      }
+    }
+  },
+  "ratios": {
+    "100": {
+      "reopen_speedup": 0.9622907092922012,
+      "reopen_reduction_fraction": -0.039187004866268804,
+      "reservation_median_regression_fraction": 0.1602421376211871,
+      "lower_median_reopen": false,
+      "reservation_within_10_percent": false
+    },
+    "100000": {
+      "reopen_speedup": 0.989356647210473,
+      "reopen_reduction_fraction": -0.010757852407962565,
+      "reservation_median_regression_fraction": 0.12096549850232585,
+      "lower_median_reopen": false,
+      "reservation_within_10_percent": false
+    }
+  },
+  "large_reopen_reduction_at_least_20_percent": false,
+  "profiles": [
+    {
+      "seed": 42,
+      "version": "baseline",
+      "profile": {
+        "seed": 42,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.519666,
+            "p95_ms": 0.629291,
+            "reservations_per_second": 1866.5656431565505,
+            "reopen_ms": 1.176958
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.618292,
+            "p95_ms": 0.7895,
+            "reservations_per_second": 1588.9323867957175,
+            "reopen_ms": 71.742584
+          }
+        }
+      }
+    },
+    {
+      "seed": 42,
+      "version": "candidate",
+      "profile": {
+        "seed": 42,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.613333,
+            "p95_ms": 0.794333,
+            "reservations_per_second": 1569.1772414567088,
+            "reopen_ms": 1.37075
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.693084,
+            "p95_ms": 0.900375,
+            "reservations_per_second": 1393.750911513096,
+            "reopen_ms": 73.351792
+          }
+        }
+      }
+    },
+    {
+      "seed": 43,
+      "version": "candidate",
+      "profile": {
+        "seed": 43,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.784041,
+            "p95_ms": 2.574583,
+            "reservations_per_second": 955.6211086152836,
+            "reopen_ms": 1.339166
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.829167,
+            "p95_ms": 7.037417,
+            "reservations_per_second": 524.7773521880098,
+            "reopen_ms": 74.345
+          }
+        }
+      }
+    },
+    {
+      "seed": 43,
+      "version": "baseline",
+      "profile": {
+        "seed": 43,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.528625,
+            "p95_ms": 0.623542,
+            "reservations_per_second": 1870.6919367715104,
+            "reopen_ms": 1.406458
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.617125,
+            "p95_ms": 0.741333,
+            "reservations_per_second": 1546.1844682183018,
+            "reopen_ms": 73.754208
+          }
+        }
+      }
+    },
+    {
+      "seed": 44,
+      "version": "baseline",
+      "profile": {
+        "seed": 44,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.535125,
+            "p95_ms": 0.609917,
+            "reservations_per_second": 1820.675282636169,
+            "reopen_ms": 1.266041
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.669709,
+            "p95_ms": 0.747833,
+            "reservations_per_second": 1499.6852160731462,
+            "reopen_ms": 75.292166
+          }
+        }
+      }
+    },
+    {
+      "seed": 44,
+      "version": "candidate",
+      "profile": {
+        "seed": 44,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.527958,
+            "p95_ms": 0.571542,
+            "reservations_per_second": 1851.4289032046308,
+            "reopen_ms": 1.399166
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.636125,
+            "p95_ms": 0.796292,
+            "reservations_per_second": 1537.1766479748035,
+            "reopen_ms": 70.092042
+          }
+        }
+      }
+    },
+    {
+      "seed": 45,
+      "version": "candidate",
+      "profile": {
+        "seed": 45,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.6175,
+            "p95_ms": 0.963,
+            "reservations_per_second": 1468.6947421961934,
+            "reopen_ms": 1.307875
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.68225,
+            "p95_ms": 1.35675,
+            "reservations_per_second": 1256.231599661702,
+            "reopen_ms": 77.91075
+          }
+        }
+      }
+    },
+    {
+      "seed": 45,
+      "version": "baseline",
+      "profile": {
+        "seed": 45,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.589916,
+            "p95_ms": 0.884375,
+            "reservations_per_second": 1562.7318703412618,
+            "reopen_ms": 1.360333
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.771709,
+            "p95_ms": 0.920709,
+            "reservations_per_second": 1284.463504512757,
+            "reopen_ms": 72.167542
+          }
+        }
+      }
+    },
+    {
+      "seed": 46,
+      "version": "baseline",
+      "profile": {
+        "seed": 46,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.525667,
+            "p95_ms": 0.621208,
+            "reservations_per_second": 1873.3784972417125,
+            "reopen_ms": 1.288667
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.609125,
+            "p95_ms": 0.763125,
+            "reservations_per_second": 1573.5269820539247,
+            "reopen_ms": 72.571083
+          }
+        }
+      }
+    },
+    {
+      "seed": 46,
+      "version": "candidate",
+      "profile": {
+        "seed": 46,
+        "results": {
+          "100": {
+            "samples": 25,
+            "median_ms": 0.588416,
+            "p95_ms": 0.729209,
+            "reservations_per_second": 1651.7094466020174,
+            "reopen_ms": 1.285417
+          },
+          "100000": {
+            "samples": 25,
+            "median_ms": 0.705542,
+            "p95_ms": 0.91775,
+            "reservations_per_second": 1405.619746461057,
+            "reopen_ms": 71.643667
+          }
+        }
+      }
+    }
+  ]
+}
