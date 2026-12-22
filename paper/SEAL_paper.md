@@ -234,6 +234,18 @@ To eliminate transition chatter and single-step smash-and-grab spikes near the a
   - 100k ops: reopen `71.097 → 69.246` (−2.6%), res median `0.720 → 0.663` (−7.9%), res p95 `0.976 → 0.840` (−13.9%).
 - **Native `/mcp` Proxy (`backend/mcp_proxy.py`):** Exposes JSON-RPC 2.0 `initialize`, `tools/list`, and `tools/call` routed strictly through `reserve → send → finish` with zero bypass and structured error codes (`-32001` approval_required, `-32002` schema_hash_mismatch, `-32003` policy_epoch_stale/rule_*, `-32004` budget/risk/cbf/bit_budget denied, `-32005` uncertain).
 
+### 6.8 A28 (`5068d73`) vs. A29 (Audit Chain, Kinetic Proofreading, Spectral $R_0^{\text{eff}}$), Live `/mcp` Replay & Differential Fuzzing
+
+- **Live `/mcp` AgentDojo+MCPTox Replay (`experiments/agentdojo_mcp_replay.py`, `docs/agentdojo-mcp-replay.json`):** End-to-end through the real FastAPI `POST /mcp` JSON-RPC 2.0 proxy — **`60/60` adversarial scenarios blocked** (10/10 across `prompt_injection_exfil`, `mcp_rug_pull_poisoning`, `salami_budget_drain`, `cross_grant_duplicate_retry`, `superseded_quarantined_rule`, and `covert_channel_steganography`), **`20/20` benign allowed**, at median **`2.331 ms`** and p95 **`3.645 ms`** (100 samples).
+- **Real-Code Differential Fuzzing (`backend/tests/test_gateway_fuzz.py`):** 5 deterministic seeds × 150 randomized operations = **750 real SQLite ACID transactions + restarts** directly against `ActionLedger`, yielding **0 violations** across budget conservation, `intent_id` uniqueness, `policy_epoch`/lineage soundness, compartment non-interference, `effective_caps <= hard_caps`, `bits_used`, and `verify_audit_chain`.
+- **A29 Paired Trace (`docs/a29-a28.json` vs `docs/a29-a29.json`):** `audit_chain` detects tampering on reopen (`failed_reopen_on_tamper: true`); `kinetic_proofreading` transitions `200 → 403` (incomplete) / `200` (after 2 stages); `spectral_r0` (`base_r0=1.2`) transitions `subcritical: false → true` (`eff_r0=0.3503`). Writer fencing blocks **`12/12`** obsolete A28 operations (`docs/a29-writer-fencing.json`).
+- **Paired Latency (`docs/a29-contention.json`, `docs/a29-startup.json`, ms, honest regressions):**
+  - 2 children: seq median `0.548 → 0.562` (+2.6%), burst p95 `6.831 → 7.600` (0.90×), reopen `1.527 → 2.034` (+33.2%).
+  - 128 children: seq median `0.757 → 0.849` (+12.1%), burst p95 `9.687 → 10.882` (0.89×), reopen **`2.443 → 9.287` (+280.1%)** from full SHA-256 audit-chain verification on startup.
+  - 100 ops: reopen `1.484 → 1.647` (+11.0%), res median `0.532 → 0.563` (+5.7%), res p95 `0.666 → 0.678` (+1.9%).
+  - 100k ops: reopen `68.415 → 70.447` (+3.0%), res median `0.627 → 0.690` (+10.0%), res p95 `0.800 → 0.792` (−0.9%).
+- **Real-TCP Multi-Process Production E2E & Soak (`test_production_e2e.py`, `docs/prod-soak.json`):** Running a real `uvicorn` Gateway OS subprocess and separate `ThreadingHTTPServer` handler subprocess over real TCP + on-disk SQLite WAL (zero `TestClient`, zero mocks) — **`7/7` E2E tests passed** in `6.85 s` (including live `SIGKILL` crash recovery with `0` extra handler POSTs and `audit_chain` intact, 32-way concurrent TCP race, and auth separation). In the 200-request concurrent TCP soak (`20` workers): **`200/200` OK (`0` errors, `0` violations)**, **`598.73 req/s`**, `p50=31.500 ms`, `p95=42.971 ms`, `p99=55.728 ms`, `audit_verify_ok: true`.
+
 ---
 
 ## 7. Related Work

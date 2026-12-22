@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actions import ActionLedger
 from backend.mcp_proxy import create_mcp_router
-from backend.tool_router import ActionGrant, BitBudget, Invocation, PolicyRuleCreate, Recovery, Review, RiskFatigue, RiskPolicy, RiskSignal, registry, unique
+from backend.tool_router import ActionGrant, BitBudget, Invocation, PolicyRuleCreate, ProofreadStep, Recovery, Review, RiskFatigue, RiskPolicy, RiskSignal, SpectralRiskRequest, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -366,6 +366,18 @@ def create_app(env=None, *, transport=None):
         @app.get("/v1/runs/{run_id}/risk-state", dependencies=[Depends(reviewer)])
         def get_risk_state(run_id: Identifier):
             return app.state.actions.get_risk_state(workspace, run_id)
+
+        @app.get("/v1/audit/verify", dependencies=[Depends(reviewer)])
+        def verify_audit_chain():
+            return app.state.actions.verify_audit_chain(workspace)
+
+        @app.post("/v1/action-grants/{grant_id}/proofread-step", dependencies=[Depends(reviewer)])
+        def proofread_step(grant_id: Identifier, body: ProofreadStep):
+            return app.state.actions.proofread_step(workspace, grant_id, reviewer=body.reviewer)
+
+        @app.post("/v1/runs/{run_id}/spectral-risk", dependencies=[Depends(reviewer)])
+        def check_spectral_risk(run_id: Identifier, body: SpectralRiskRequest):
+            return app.state.actions.check_spectral_risk(workspace, run_id, matrix=body.matrix)
 
         @app.post("/v1/action-grants", dependencies=[Depends(trusted)])
         def issue_action(body: ActionGrant):

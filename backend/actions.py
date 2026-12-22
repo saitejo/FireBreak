@@ -92,6 +92,46 @@ def _finite_float(value, name="invalid_risk_input"):
     return float(value)
 
 
+def _audit_hash(prev_hash, workspace, event, reason, grant_id, operation_id, timestamp, policy_epoch, rule_ids, gate_decision):
+    payload = json.dumps(
+        [prev_hash, workspace, event, reason, grant_id, operation_id, timestamp, policy_epoch, rule_ids, gate_decision],
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _spectral_radius(matrix):
+    if type(matrix) is not list or not (1 <= len(matrix) <= 16):
+        raise Denied("invalid_matrix")
+    n = len(matrix)
+    mat = []
+    for row in matrix:
+        if type(row) is not list or len(row) != n:
+            raise Denied("invalid_matrix")
+        parsed = []
+        for val in row:
+            fv = _finite_float(val, "invalid_matrix")
+            if fv < 0.0:
+                raise Denied("invalid_matrix")
+            parsed.append(fv)
+        mat.append(parsed)
+    v = [1.0 / n] * n
+    radius = 0.0
+    for _ in range(128):
+        w = [sum(mat[i][j] * v[j] for j in range(n)) for i in range(n)]
+        norm = sum(abs(x) for x in w)
+        if norm <= 1e-18:
+            return 0.0
+        radius = norm
+        v = [x / norm for x in w]
+    # Rayleigh quotient approximation for dominant eigenvalue
+    w = [sum(mat[i][j] * v[j] for j in range(n)) for i in range(n)]
+    denom = sum(x * x for x in v)
+    if denom <= 1e-18:
+        return radius
+    return sum(w[i] * v[i] for i in range(n)) / denom
+
+
 def _compute_attenuation(wealth, tau0, gamma, fatigue):
     w = _finite_float(wealth)
     t0 = _finite_float(tau0)
@@ -465,6 +505,14 @@ def _install_writer_fence(db):
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
                       END""")
+        if "a29_fence" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN a29_fence INTEGER")
+        _ensure_trigger(db, f"a29_fence_{table}_v1",
+                        f"""CREATE TRIGGER a29_fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.a29_fence IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
         _ensure_trigger(db, f"fence_{table}_v1",
@@ -582,6 +630,35 @@ def _install_policy_epochs(db, signing_key):
         db.execute("ALTER TABLE action_grants ADD COLUMN arg_constraints TEXT")
     if "bits_per_call" not in grant_cols:
         db.execute("ALTER TABLE action_grants ADD COLUMN bits_per_call REAL")
+    if "proofread_stages" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN proofread_stages INTEGER NOT NULL DEFAULT 0")
+    if "proofread_progress" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN proofread_progress INTEGER NOT NULL DEFAULT 0")
+    if "prev_hash" not in event_cols:
+        db.execute("ALTER TABLE action_events ADD COLUMN prev_hash TEXT")
+    if "entry_hash" not in event_cols:
+        db.execute("ALTER TABLE action_events ADD COLUMN entry_hash TEXT")
+    # Backfill legacy events lacking hashes once, then verify the entire chain fail-closed.
+    heads = {}
+    for row in db.execute(
+        """SELECT seq,workspace,event,reason,grant_id,operation_id,timestamp,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash
+           FROM action_events ORDER BY seq ASC"""
+    ):
+        ws = row["workspace"]
+        expected_prev = heads.get(ws, "GENESIS")
+        expected_entry = _audit_hash(
+            expected_prev, ws, row["event"], row["reason"], row["grant_id"],
+            row["operation_id"], row["timestamp"], row["policy_epoch"],
+            row["rule_ids"], row["gate_decision"],
+        )
+        if row["prev_hash"] is None and row["entry_hash"] is None:
+            db.execute("UPDATE action_events SET prev_hash=?, entry_hash=? WHERE seq=?",
+                       (expected_prev, expected_entry, row["seq"]))
+            heads[ws] = expected_entry
+        else:
+            if row["prev_hash"] != expected_prev or row["entry_hash"] != expected_entry:
+                raise sqlite3.DatabaseError("audit_chain_tampered")
+            heads[ws] = row["entry_hash"]
     risk_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_risk_state)")}
     for col, spec in (
         ("mode", "TEXT NOT NULL DEFAULT 'power_law'"),
@@ -744,10 +821,20 @@ class ActionLedger:
     @staticmethod
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None,
                policy_epoch=None, rule_ids=None, gate_decision=None):
+        ts = int(time.time())
+        prev_row = db.execute(
+            "SELECT entry_hash FROM action_events WHERE workspace=? ORDER BY seq DESC LIMIT 1",
+            (workspace,),
+        ).fetchone()
+        prev_hash = prev_row[0] if (prev_row and prev_row[0] is not None) else "GENESIS"
+        entry_hash = _audit_hash(
+            prev_hash, workspace, event, reason, grant_id, operation_id, ts,
+            policy_epoch, rule_ids, gate_decision,
+        )
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,1,?,?,?)",
-            (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH,
-             policy_epoch, rule_ids, gate_decision),
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,a29_fence,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,1,1,?,?,?,?,?)",
+            (workspace, event, reason, grant_id, operation_id, ts, run_id, parent_run_id, WRITER_EPOCH,
+             policy_epoch, rule_ids, gate_decision, prev_hash, entry_hash),
         )
 
     @contextmanager
@@ -981,6 +1068,8 @@ class ActionLedger:
                      step_count=step_count+1, score_sum=score_sum+?, score_sq_sum=score_sq_sum+?""",
                 (workspace, root["run_id"], new_wealth, now, s, s * s, new_wealth, now, s, s * s),
             )
+            if s > m:
+                self._reset_proofread_family(db, workspace, root["run_id"], None)
             snap = self._risk_snapshot(db, workspace, run_id, root)
             self._event(db, workspace, "risk_signal_recorded", run_id=root["run_id"],
                         gate_decision=f"w={new_wealth:.6f},f={snap['fatigue']:.4f},att={snap['attenuation']:.6f},auto={int(bool(auto_bet))}")
@@ -1239,6 +1328,117 @@ class ActionLedger:
             finally:
                 db.rollback()
 
+    def verify_audit_chain(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                prev_hash = "GENESIS"
+                entries = 0
+                for row in db.execute(
+                    """SELECT seq,event,reason,grant_id,operation_id,timestamp,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash
+                       FROM action_events WHERE workspace=? ORDER BY seq ASC""",
+                    (workspace,),
+                ):
+                    entries += 1
+                    expected = _audit_hash(
+                        prev_hash, workspace, row["event"], row["reason"], row["grant_id"],
+                        row["operation_id"], row["timestamp"], row["policy_epoch"],
+                        row["rule_ids"], row["gate_decision"],
+                    )
+                    if row["prev_hash"] != prev_hash or row["entry_hash"] != expected:
+                        return {
+                            "workspace": workspace, "ok": False, "entries": entries,
+                            "head_hash": prev_hash, "broken_seq": row["seq"],
+                        }
+                    prev_hash = row["entry_hash"]
+                return {
+                    "workspace": workspace, "ok": True, "entries": entries,
+                    "head_hash": prev_hash, "broken_seq": None,
+                }
+            finally:
+                db.rollback()
+
+    @staticmethod
+    def _reset_proofread_workspace(db, workspace):
+        db.execute(
+            "UPDATE action_grants SET proofread_progress=0 WHERE workspace=? AND proofread_stages>0 AND proofread_progress>0",
+            (workspace,),
+        )
+
+    @classmethod
+    def _reset_proofread_family(cls, db, workspace, run_id, compartments=None):
+        budget = cls._budget(db, workspace, run_id)
+        root = (budget and budget["parent_run_id"]) or run_id
+        if compartments is None:
+            db.execute(
+                f"""UPDATE action_grants SET proofread_progress=0
+                    WHERE workspace=? AND run_id IN ({_FAMILY}) AND proofread_stages>0 AND proofread_progress>0""",
+                (workspace, root, workspace, root),
+            )
+            return
+        comp_set = set(compartments)
+        for row in db.execute(
+            f"""SELECT grant_id, compartments FROM action_grants
+                WHERE workspace=? AND run_id IN ({_FAMILY}) AND proofread_stages>0 AND proofread_progress>0""",
+            (workspace, root, workspace, root),
+        ):
+            if row["compartments"] is None or comp_set.intersection(json.loads(row["compartments"])):
+                db.execute(
+                    "UPDATE action_grants SET proofread_progress=0 WHERE workspace=? AND grant_id=?",
+                    (workspace, row["grant_id"]),
+                )
+
+    def proofread_step(self, workspace, grant_id, *, reviewer):
+        _id(reviewer)
+        with self._transaction(workspace, "proofread") as db:
+            _id(grant_id)
+            row = db.execute("SELECT * FROM action_grants WHERE workspace=? AND grant_id=?",
+                             (workspace, grant_id)).fetchone()
+            if not row:
+                raise Denied("grant_not_found")
+            if row["revoked"]:
+                raise Denied("grant_revoked")
+            stages = row["proofread_stages"]
+            if stages <= 0:
+                raise Denied("invalid_input")
+            new_progress = min(stages, row["proofread_progress"] + 1)
+            db.execute(
+                "UPDATE action_grants SET proofread_progress=? WHERE workspace=? AND grant_id=?",
+                (new_progress, workspace, grant_id),
+            )
+            self._event(db, workspace, "proofread_step", grant_id=grant_id,
+                        gate_decision=f"reviewer={reviewer},stage={new_progress}/{stages}")
+            return {
+                "grant_id": grant_id,
+                "proofread_progress": new_progress,
+                "proofread_stages": stages,
+                "ready": new_progress >= stages,
+            }
+
+    def check_spectral_risk(self, workspace, run_id, *, matrix):
+        _id(workspace)
+        base_r0 = _spectral_radius(matrix)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                root = self._risk_root(db, workspace, run_id)
+                snap = self._risk_snapshot(db, workspace, run_id, root)
+                att = snap["attenuation"]
+                eff_r0 = base_r0 * att
+                crit = (1.0 / base_r0) if base_r0 > 1.0 else 1.0
+                return {
+                    "run_id": run_id,
+                    "root_run_id": root["run_id"],
+                    "base_r0": base_r0,
+                    "attenuation": att,
+                    "eff_r0": eff_r0,
+                    "subcritical": eff_r0 < 1.0,
+                    "critical_attenuation": crit,
+                }
+            finally:
+                db.rollback()
+
     def quarantine_policy_rule(self, workspace, rule_id):
         with self._transaction(workspace, "policy_rule_quarantine") as db:
             _id(rule_id)
@@ -1250,6 +1450,7 @@ class ActionLedger:
             epoch = self._bump_epoch(db, workspace)
             db.execute("UPDATE policy_rules SET status='quarantined', policy_epoch=? WHERE workspace=? AND rule_id=?",
                        (epoch, workspace, rule_id))
+            self._reset_proofread_workspace(db, workspace)
             self._event(db, workspace, "policy_rule_quarantined", policy_epoch=epoch,
                         rule_ids=json.dumps([rule_id]), gate_decision="quarantined")
             return {"rule_id": rule_id, "status": "quarantined", "policy_epoch": epoch}
@@ -1265,6 +1466,7 @@ class ActionLedger:
             epoch = self._bump_epoch(db, workspace)
             db.execute("UPDATE policy_rules SET status='revoked', policy_epoch=? WHERE workspace=? AND rule_id=?",
                        (epoch, workspace, rule_id))
+            self._reset_proofread_workspace(db, workspace)
             self._event(db, workspace, "policy_rule_revoked", policy_epoch=epoch,
                         rule_ids=json.dumps([rule_id]), gate_decision="revoked")
             return {"rule_id": rule_id, "status": "revoked", "policy_epoch": epoch}
@@ -1272,12 +1474,13 @@ class ActionLedger:
     def bump_policy_epoch(self, workspace):
         with self._transaction(workspace, "policy_epoch_bump") as db:
             epoch = self._bump_epoch(db, workspace)
+            self._reset_proofread_workspace(db, workspace)
             self._event(db, workspace, "policy_epoch_bumped", policy_epoch=epoch, gate_decision="bumped")
             return {"workspace": workspace, "policy_epoch": epoch}
 
     def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1,
               *, require_budget=False, intent_id=None, effect=None, effect_units=None, rule_ids=None,
-              compartments=None, schema_hash=None, arg_constraints=None, bits_per_call=None):
+              compartments=None, schema_hash=None, arg_constraints=None, bits_per_call=None, proofread_stages=0):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -1327,6 +1530,8 @@ class ActionLedger:
             encoded_compartments = json.dumps(norm_compartments, separators=(",", ":")) if norm_compartments is not None else None
             valid_schema_hash = _validate_schema_hash(schema_hash)
             encoded_constraints = _validate_arg_constraints(arg_constraints)
+            if type(proofread_stages) is not int or not (0 <= proofread_stages <= 4):
+                raise Denied("invalid_input")
             call_bits = _compute_grant_bits(arg_constraints, bits_per_call) if (bits_per_call is not None or arg_constraints is not None) else None
             epoch = self._current_epoch(db, workspace)
             self._require_unused(db, workspace, intent_id)
@@ -1334,10 +1539,10 @@ class ActionLedger:
             if expires_at <= now:
                 raise Denied("grant_expired")
             db.execute(
-                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids,compartments,schema_hash,arg_constraints,bits_per_call) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids,compartments,schema_hash,arg_constraints,bits_per_call,proofread_stages,proofread_progress) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
                 (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now, units_per_call,
                  intent_id, effect if intent_id is not None else None, encoded, epoch, encoded_rules,
-                 encoded_compartments, valid_schema_hash, encoded_constraints, call_bits),
+                 encoded_compartments, valid_schema_hash, encoded_constraints, call_bits, proofread_stages),
             )
             self._event(db, workspace, "grant_issued", grant_id=grant_id, policy_epoch=epoch,
                         rule_ids=encoded_rules, gate_decision="issued")
@@ -1463,6 +1668,8 @@ class ActionLedger:
             if grant["rule_ids"] is not None:
                 for rid in json.loads(grant["rule_ids"]):
                     self._check_rule_chain(db, workspace, rid)
+            if grant["proofread_stages"] > 0 and grant["proofread_progress"] < grant["proofread_stages"]:
+                raise Denied("proofread_incomplete")
             if grant["schema_hash"] is not None and schema_hash != grant["schema_hash"]:
                 raise Denied("schema_hash_mismatch")
             if grant["arg_constraints"] is not None:
@@ -1473,7 +1680,7 @@ class ActionLedger:
             bit_row = db.execute("SELECT max_bits, bits_used FROM action_risk_state WHERE workspace=? AND run_id=?",
                                  (workspace, risk_root_id)).fetchone()
             call_bits = grant["bits_per_call"] or 0.0
-            if bit_row is not None and bit_row[0] is not None and bit_row[1] + call_bits > bit_row[0] + 1e-9:
+            if call_bits > 0.0 and bit_row is not None and bit_row[0] is not None and bit_row[1] + call_bits > bit_row[0] + 1e-9:
                 raise Denied("bit_budget_exceeded")
             grant_comps = json.loads(grant["compartments"]) if grant["compartments"] is not None else None
             vector = json.loads(grant["effect_units"]) if grant["effect_units"] is not None else None
@@ -1502,17 +1709,20 @@ class ActionLedger:
                         raise Denied("policy_epoch_stale")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1,1)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,a29_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1,1,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
                  WRITER_EPOCH, intent, grant["effect_units"]),
             )
-            if bit_row is not None and call_bits > 0.0:
+            if call_bits > 0.0:
                 db.execute(
-                    "UPDATE action_risk_state SET bits_used=bits_used+?, updated_at=? WHERE workspace=? AND run_id=?",
-                    (call_bits, now, workspace, risk_root_id),
+                    """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at,bits_used)
+                       VALUES(?,?,1.0,20.0,1.0,0.0,?,?)
+                       ON CONFLICT(workspace,run_id) DO UPDATE SET bits_used=bits_used+?, updated_at=?""",
+                    (workspace, risk_root_id, now, call_bits, call_bits, now),
                 )
             if effect == "private_read" or (vector and "private_read" in vector):
                 self._record_compartment_taint(db, workspace, run_id, grant_comps)
+                self._reset_proofread_family(db, workspace, run_id, grant_comps)
             db.execute(
                 "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",
                 (workspace, grant_id),

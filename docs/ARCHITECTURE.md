@@ -108,6 +108,10 @@ Children inherit their root family's risk state. When `used + units <= hard_cap`
 
 A28 extends `action_risk_state` with migration-safe columns (`mode`, `re_low`, `re_high`, `in_boundary`, `step_count`, `score_sum`, `score_sq_sum`, `max_bits`, `bits_used`) and `action_grants.bits_per_call`. In `pohlhausen_bl_cbf` mode, `reserve(...)` applies a Schmitt-Trigger hysteresis barrier (`Re >= re_low` latches `in_boundary=1`, clears at `Re < 0.6 * re_low`) and enforces `units <= floor(psi * (hard_cap - used))` with Pohlhausen quartic $\Psi(\eta)=(1-\eta)^3(1+\eta)$, denying `cbf_step_barrier` (403). `auto_bet=True` computes a strictly predictable Kelly-GRAPA bet from prior `(step_count, score_sum, score_sq_sum)`. `POST /v1/runs/{run_id}/bit-budget` enforces an additive Shannon bit-budget (`bit_budget_exceeded` 403). An `a28_fence` column and trigger block archived A27 writers (12/12 fenced).
 
+## Audit hash chain, kinetic proofreading, and spectral $R_0^{\text{eff}}$ (A29)
+
+A29 adds `prev_hash`/`entry_hash` SHA-256 chaining on `action_events` verified fail-closed on reopen (`sqlite3.DatabaseError("audit_chain_tampered")`) and via `GET /v1/audit/verify`. Grants support optional `proofread_stages` (`0..4`) advanced by `POST /v1/action-grants/{grant_id}/proofread-step` and reset to `0` on epoch bumps, rule quarantine/revoke, compartment taint, or risk anomalies (`score > mu0`). `POST /v1/runs/{run_id}/spectral-risk` runs zero-NumPy 128-iteration power iteration to evaluate `eff_r0 = base_r0 * attenuation`. An `a29_fence` column and trigger block archived A28 writers (12/12 fenced).
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.

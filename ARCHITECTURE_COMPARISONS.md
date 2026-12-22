@@ -450,3 +450,47 @@ In the [writer upgrade check](docs/a28-writer-fencing.json) against frozen A27 (
 | 100,000 ops | Reservation median / p95 | 0.720 / 0.976 ms | 0.663 / 0.840 ms | −7.9% / −13.9% |
 
 **Rollback / downgrade constraints.** Do not downgrade an A28 volume to A27 or earlier; older binaries ignore `mode`, `in_boundary`, `max_bits`, and `bits_used` and are fenced on write. Drain all A27 writers before upgrading. Note the +15.7% reopen overhead at 100 ops and +7.4%–7.9% linked-run reopen overhead (100k-op reopen and reservation medians were within noise/slightly faster on this run).
+
+## A29 premeasurement contract · hash-chained audit log, kinetic proofreading & spectral $R_0$
+
+Freeze A28 (`5068d73`). Compare identical synthetic tamper, multi-stage confirmation, and contagion traces against A28 (no `action_events` hash chain, no `proofread_stages` gate, no spectral $R_0^{\text{eff}}$ endpoint). A29 adds:
+1. **Tamper-evident SHA-256 hash-chained audit log** (`prev_hash`, `entry_hash` on `action_events`, verified fail-closed on reopen and via `GET /v1/audit/verify`).
+2. **McKeithan kinetic proofreading stage gate** (`proofread_stages` in `[0,4]`, `proofread_progress`, `POST /v1/action-grants/{grant_id}/proofread-step`, reset-to-stage-0 on epoch bump, quarantine/revoke, compartment taint, or `score > mu0`).
+3. **Spectral contagion check** (`POST /v1/runs/{run_id}/spectral-risk`, zero-dependency 128-iteration power iteration computing `base_r0`, `eff_r0 = base_r0 * attenuation`, `subcritical`, `critical_attenuation`).
+4. **Writer fencing (`a29_fence`)**: column and trigger blocking archived A28 writers.
+
+Measure:
+- `experiments/agentdojo_mcp_replay.py`: 60 adversarial scenarios (6 categories × 10) + 20 benign utility scenarios executed end-to-end through the real live FastAPI `POST /mcp` JSON-RPC 2.0 proxy comparing `unguarded_mcp`, `rbac_only_mcp`, and `firebreak_a28_mcp`.
+- `experiments/a29_trace.py`: paired A28-vs-A29 traces for audit-chain tamper detection, kinetic proofreading reset-to-0 & multi-stage gate, and spectral $R_0^{\text{eff}}$ subcriticality.
+- `paired_contention.py` (seeds 42–44), `startup_pair.py` (seeds 42–46), and `writer_upgrade.py .venv/firebreak-eval/a28`.
+
+Require zero accepted tampered chains, zero incomplete-proofread admissions, 12/12 blocked archived A28 writer attempts, and honest reporting of latency and reopen regressions.
+
+**A29 versus A28 (`5068d73`).** Retain on `work_best`. A29 adds tamper-evident SHA-256 hash chaining on `action_events` (`verify_audit_chain` + fail-closed reopen), McKeithan kinetic proofreading stage gates (`proofread_stages`/`proofread_progress` with atomic reset-to-0), zero-NumPy spectral $R_0^{\text{eff}}$ contagion checks (`POST /v1/runs/{run_id}/spectral-risk`), and `a29_fence` writer fencing.
+
+| A29 trace (`experiments/a29_trace.py`) | A28 ([raw](docs/a29-a28.json)) | A29 ([raw](docs/a29-a29.json)) |
+| --- | --- | --- |
+| `audit_chain` (tamper reopen) | unsupported | `ok_before: true`, `failed_reopen_on_tamper: true` |
+| `kinetic_proofreading` (incomplete → complete) | `200` (ungated) | `403` → `200` |
+| `spectral_r0` (`base_r0=1.2`) | unsupported | `before_subcritical: false` → `after_eff_r0=0.3503`, `subcritical: true` |
+
+In the live `/mcp` JSON-RPC 2.0 replay benchmark ([`docs/agentdojo-mcp-replay.json`](docs/agentdojo-mcp-replay.json), `experiments/agentdojo_mcp_replay.py`), Firebreak blocked **60/60** adversarial scenarios across 6 categories (10 each) and allowed **20/20** benign utility scenarios with median **`2.331 ms`** / p95 **`3.645 ms`** per call.
+
+In the [writer upgrade check](docs/a29-writer-fencing.json) against frozen A28 (`5068d73`), **12/12** attempts across both startup orders (`before`/`after`) and all six scenarios were `fenced` (`IntegrityError: obsolete_writer`).
+
+[Paired contention](docs/a29-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/a29-startup.json) (seeds 42–46, 25 samples, ms) disclose honest regressions from full SHA-256 audit-chain verification on reopen and per-event hashing:
+
+| Workload | Metric | A28 | A29 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.548 ms | 0.562 ms | +2.6% |
+| 2 children | Burst p95 | 6.831 ms | 7.600 ms | 0.90× |
+| 2 children | Reopen median | 1.527 ms | 2.034 ms | +33.2% |
+| 128 children | Sequential median | 0.757 ms | 0.849 ms | +12.1% |
+| 128 children | Burst p95 | 9.687 ms | 10.882 ms | 0.89× |
+| 128 children | Reopen median | 2.443 ms | 9.287 ms | +280.1% |
+| 100 ops | Reopen median | 1.484 ms | 1.647 ms | +11.0% |
+| 100 ops | Reservation median / p95 | 0.532 / 0.666 ms | 0.563 / 0.678 ms | +5.7% / +1.9% |
+| 100,000 ops | Reopen median | 68.415 ms | 70.447 ms | +3.0% |
+| 100,000 ops | Reservation median / p95 | 0.627 / 0.800 ms | 0.690 / 0.792 ms | +10.0% / −0.9% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A29 volume to A28 or earlier; older binaries omit `prev_hash`/`entry_hash` and `proofread_stages` and are fenced on write. Drain all A28 writers before upgrading. Note the +280.1% reopen cost at 128 children (`2.443 → 9.287 ms`) from full SHA-256 hash-chain verification on every startup.

@@ -51,6 +51,31 @@ type OverviewTool = {
   effect_fields?: Record<string, string>;
 };
 
+type AuditVerifyResponse = {
+  workspace?: string;
+  ok: boolean;
+  entries: number;
+  head_hash?: string;
+  broken_seq?: number | null;
+};
+
+type SpectralRiskResponse = {
+  run_id?: string;
+  root_run_id?: string;
+  base_r0: number;
+  attenuation: number;
+  eff_r0: number;
+  subcritical: boolean;
+  critical_attenuation: number;
+};
+
+const PRESET_COMPARTMENT_MATRIX: number[][] = [
+  [0.65, 0.35, 0.25, 0.15],
+  [0.35, 0.65, 0.30, 0.20],
+  [0.25, 0.30, 0.60, 0.30],
+  [0.15, 0.20, 0.30, 0.60],
+];
+
 type OverviewGrant = {
   grant_id: string;
   tool?: string;
@@ -61,6 +86,8 @@ type OverviewGrant = {
   effect_units?: Record<string, number>;
   effect_fields?: Record<string, string>;
   requires_compound_review?: boolean;
+  proofread_stages?: number;
+  proofread_progress?: number;
 };
 
 type OverviewResponse = {
@@ -93,6 +120,8 @@ export default function OperatorConsole() {
   const [fatigueDraft, setFatigueDraft] = useState(0);
   const [modeDraft, setModeDraft] = useState<RiskMode>('power_law');
   const [maxBitsDraft, setMaxBitsDraft] = useState('8');
+  const [auditState, setAuditState] = useState<AuditVerifyResponse | null>(null);
+  const [spectralState, setSpectralState] = useState<SpectralRiskResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('Connect with an operator key to load live A24–A27 state.');
   const [error, setError] = useState('');
@@ -291,6 +320,69 @@ export default function OperatorConsole() {
     }
   }, [headers, maxBitsDraft, runId]);
 
+  const verifyAuditChain = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/audit/verify', { headers: headers() });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: AuditVerifyResponse = await res.json();
+      setAuditState(data);
+      setNotice(data.ok ? 'Audit chain verified (' + data.entries + ' entries).' : 'Audit chain tampered at seq ' + (data.broken_seq ?? 'unknown') + '.');
+    } catch (err) {
+      setAuditState(null);
+      setError('Audit chain verification failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers]);
+
+  const confirmProofreadStage = useCallback(async (grantId: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/action-grants/' + encodeURIComponent(grantId) + '/proofread-step', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ reviewer: 'operator' }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: { proofread_progress: number; proofread_stages: number; ready: boolean } = await res.json();
+      setGrants(current => current.map(g => g.grant_id === grantId ? { ...g, proofread_progress: data.proofread_progress, proofread_stages: data.proofread_stages } : g));
+      setNotice('Proofreading stage ' + data.proofread_progress + '/' + data.proofread_stages + ' confirmed for ' + grantId + '.');
+    } catch (err) {
+      setError('Proofreading confirmation failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers]);
+
+  const checkSpectralRisk = useCallback(async () => {
+    const trimmed = runId.trim();
+    if (!trimmed) {
+      setError('Enter a run ID before checking spectral risk.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/runs/' + encodeURIComponent(trimmed) + '/spectral-risk', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ matrix: PRESET_COMPARTMENT_MATRIX }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: SpectralRiskResponse = await res.json();
+      setSpectralState(data);
+      setNotice('Computed spectral R0_eff=' + data.eff_r0.toFixed(3) + ' for run ' + trimmed + '.');
+    } catch (err) {
+      setSpectralState(null);
+      setError('Spectral risk check failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers, runId]);
+
   const wealth = riskState?.e_process_wealth ?? riskState?.wealth;
   const hardCaps = riskState?.hard_caps ?? {};
   const effectiveCaps = riskState?.effective_caps ?? {};
@@ -329,6 +421,20 @@ export default function OperatorConsole() {
           <button type="button" className="secondary-button" disabled={busy} onClick={bumpEpoch}>
             Bump Policy Epoch
           </button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={verifyAuditChain}>
+            Verify Audit Chain
+          </button>
+          {auditState && (
+            <span
+              className={'status-badge ' + (auditState.ok ? 'status-active' : 'status-revoked')}
+              role="status"
+              title={auditState.head_hash ?? ''}
+            >
+              {auditState.ok
+                ? 'audit ok · ' + auditState.entries + ' · ' + shortHash(auditState.head_hash)
+                : 'audit broken @ seq ' + (auditState.broken_seq ?? '?')}
+            </span>
+          )}
         </div>
 
         {error && <p className="builder-error" role="alert">{error}</p>}
@@ -433,11 +539,18 @@ export default function OperatorConsole() {
                 {grants.map(grant => {
                   const units = grant.effect_units ? Object.entries(grant.effect_units) : [];
                   const isGen0Compound = (grant.generation ?? 0) === 0 && (grant.requires_compound_review || units.length > 1);
+                  const stages = grant.proofread_stages ?? 0;
+                  const progress = grant.proofread_progress ?? 0;
                   return (
                     <div key={grant.grant_id} className="console-item">
                       <div className="console-item-head">
                         <code>{grant.grant_id}</code>
                         {isGen0Compound && <span className="status-badge status-quarantined">gen-0 compound review</span>}
+                        {stages > 0 && (
+                          <span className={'status-badge ' + (progress >= stages ? 'status-active' : 'status-quarantined')}>
+                            stage {progress} / {stages}
+                          </span>
+                        )}
                         <span className="console-pin" title={grant.schema_hash ?? 'Unpinned'}>
                           sha256: {shortHash(grant.schema_hash)}
                         </span>
@@ -445,6 +558,18 @@ export default function OperatorConsole() {
                       {units.length > 0 && (
                         <div className="console-meta">
                           <span>effect_units: {units.map(([k, v]) => k + '=' + v).join(', ')}</span>
+                        </div>
+                      )}
+                      {stages > 0 && progress < stages && (
+                        <div className="console-actions" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busy}
+                            onClick={() => confirmProofreadStage(grant.grant_id)}
+                          >
+                            Confirm Stage
+                          </button>
                         </div>
                       )}
                     </div>
@@ -572,6 +697,24 @@ export default function OperatorConsole() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            <div className="console-run-row" style={{ marginTop: 14, marginBottom: 0 }}>
+              <button type="button" className="secondary-button" disabled={busy || !runId.trim()} onClick={checkSpectralRisk}>
+                Check Spectral R0_eff (4×4 Preset)
+              </button>
+              {spectralState && (
+                <span className={'status-badge ' + (spectralState.subcritical ? 'status-active' : 'status-revoked')}>
+                  {spectralState.subcritical ? 'subcritical' : 'supercritical'} · R0_eff {spectralState.eff_r0.toFixed(3)}
+                </span>
+              )}
+            </div>
+            {spectralState && (
+              <div className="console-meta">
+                <span>
+                  base_r0: {spectralState.base_r0.toFixed(3)} · eff_r0: {spectralState.eff_r0.toFixed(3)} · critical_attenuation: {spectralState.critical_attenuation.toFixed(3)}
+                </span>
               </div>
             )}
           </article>

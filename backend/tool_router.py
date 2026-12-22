@@ -33,6 +33,7 @@ class ActionGrant(Action):
     schema_hash: str | None = None
     arg_constraints: dict[str, dict] | None = None
     bits_per_call: float | None = None
+    proofread_stages: int = Field(default=0, ge=0, le=4)
 
 
 class PolicyRuleCreate(BaseModel):
@@ -67,6 +68,16 @@ class RiskSignal(BaseModel):
 class BitBudget(BaseModel):
     model_config = ConfigDict(extra="forbid")
     max_bits: float
+
+
+class ProofreadStep(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    reviewer: str = Field(pattern=IDENT)
+
+
+class SpectralRiskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    matrix: list[list[float]]
 
 
 class RiskFatigue(BaseModel):

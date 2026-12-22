@@ -125,3 +125,24 @@
 1. **Stale one-liner in `paper/SEAL_paper.md` §8 (Limitations & Conclusion):** Line 249 still reads *"Future work includes native `/mcp` Streamable-HTTP proxying (A27)"*, even though A28 already shipped `backend/mcp_proxy.py` and §6.7 reports it. Change to *"Raft-replicated conservation ledgers for geo-distributed deployments and full machine-checked refinement verification."*
 2. **Real LLM benchmark (P1):** Still no live LLM (e.g., AgentDojo / MCPSecBench) trace; clearly scoped as a gateway-layer deterministic evaluation, which is honest and acceptable for systems/security tracks, though adding one replay would push the score from **7.5 → 8.5+**.
 3. **Threat model complete:** `docs/THREAT_MODEL.md` cleanly enumerates TB-1–TB-4, T-01–T-14, residual risks, and explicit non-goals (including egress isolation).
+
+
+---
+
+## Round 3 Hostile Reviewer #2 PC Audit (Post-Wave 6, A29)
+
+**Verdict (Current State):** **Strong Accept (8.5/10) — Ready for submission (pending final real-TCP `SIGKILL`/soak appendix from `@physics-lab`).**
+
+### Score Progression
+- **Round 1 (A26–A27 initial):** `3.0 / 10` (Weak Reject) — trivial `carl_ml_bench.py`, self-graded SOTA checklist, abstract-only verifier, missing Ville filtration condition, stale draft placeholders.
+- **Round 2 (A28):** `7.5 / 10` (Accept) — all 5 Round 1 P0 rejection risks closed.
+- **Round 3 (A29):** **`8.5 / 10` (Strong Accept)** — adds real end-to-end `/mcp` replay, real-code stateful differential fuzzing, tamper-evident SHA-256 audit chain, and crisp vector figures.
+
+### Wave 6 Rigor Verification
+1. **Real `/mcp` Adversarial Replay (`docs/agentdojo-mcp-replay.json`):** Closed the "no live protocol benchmark" gap. `60/60` adversarial calls blocked across 6 categories (`prompt_injection_exfil`, `mcp_rug_pull_poisoning`, `salami_budget_drain`, `cross_grant_duplicate_retry`, `superseded_quarantined_rule`, `covert_channel_steganography`) and `20/20` benign calls allowed through the real FastAPI `POST /mcp` JSON-RPC 2.0 proxy (`2.331 ms` median, `3.645 ms` p95).
+2. **Real-Code Stateful Differential Fuzzing (`backend/tests/test_gateway_fuzz.py`):** Closed the "abstract toy model vs. live SQLite ledger" gap. `5 seeds × 150 randomized operations = 750 real SQLite ACID transactions + restarts` directly against `ActionLedger` with `0` violations — and it **actually caught a real bug** (`bits_used` not accumulating prior to `set_bit_budget`), which `@ledger-impl` fixed cleanly in `backend/actions.py` (#89) with a deterministic regression test.
+3. **Honest Regression Reporting:** The A29 SHA-256 audit-chain verification cost at 128 children (`2.443 → 9.287 ms`, **`+280.1%` reopen**) is disclosed plainly rather than hidden.
+4. **Vector Figures (`paper/figures/`):** `fig1_blasius_pohlhausen.svg` and `fig2_carl_salami_fatigue.svg` generated directly from real JSON outputs via `paper/generate_figures.py`.
+
+### Remaining Polish (Camera-Ready / Artifact Evaluation)
+- Once `@physics-lab`'s real-TCP `uvicorn` + `SIGKILL` crash-recovery tests (`test_production_e2e.py`) and 200-req soak test (`docs/prod-soak.json`) land, cite those numbers in §6.8 / Artifact Evaluation as concrete production-grade evidence.

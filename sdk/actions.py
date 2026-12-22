@@ -80,7 +80,7 @@ class ActionIssuerClient(_Client):
             raise GatewayError("Invalid run budget response")
         return body
 
-    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None, rule_ids=None, compartments=None, schema_hash=None, arg_constraints=None):
+    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None, rule_ids=None, compartments=None, schema_hash=None, arg_constraints=None, proofread_stages=None):
         if type(max_calls) is not int or not 1 <= max_calls <= 1000:
             raise ValueError("Invalid max_calls")
         if type(units_per_call) is not int or not 1 <= units_per_call <= 1_000_000:
@@ -123,6 +123,10 @@ class ActionIssuerClient(_Client):
             if type(arg_constraints) is not dict or not arg_constraints:
                 raise ValueError("Invalid arg_constraints")
             body["arg_constraints"] = dict(arg_constraints)
+        if proofread_stages is not None:
+            if type(proofread_stages) is not int or not (0 <= proofread_stages <= 4):
+                raise ValueError("Invalid proofread_stages")
+            body["proofread_stages"] = proofread_stages
         if units_per_call != 1:
             body["units_per_call"] = units_per_call
         result = self._post("/v1/action-grants", body)
@@ -256,3 +260,24 @@ class PolicyOperatorClient(_Client):
         if not 200 <= response.status_code < 300:
             raise GatewayError(f"Gateway returned HTTP {response.status_code}")
         return response.json()
+
+    def verify_audit_chain(self):
+        try:
+            response = self._http.get("/v1/audit/verify")
+        except Exception:
+            raise GatewayError("Gateway request failed") from None
+        if not 200 <= response.status_code < 300:
+            raise GatewayError(f"Gateway returned HTTP {response.status_code}")
+        return response.json()
+
+    def proofread_step(self, grant_id, *, reviewer):
+        return self._post(
+            f"/v1/action-grants/{_identifier(grant_id)}/proofread-step",
+            {"reviewer": _identifier(reviewer)},
+        )
+
+    def check_spectral_risk(self, run_id, *, matrix):
+        return self._post(
+            f"/v1/runs/{_identifier(run_id)}/spectral-risk",
+            {"matrix": matrix},
+        )
