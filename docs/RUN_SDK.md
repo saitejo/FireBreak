@@ -69,3 +69,18 @@ A17 supports an optional `unit_field` on a registered tool. For example, the fol
 The trusted issuer sends `arguments={"recipients": ["a@example.invalid", "b@example.invalid"]}` with `units_per_call=2`. The gateway requires a preexisting run budget even for a single item. It independently compares the declared units to the length of that nonempty top-level array and rejects mismatches. Each element must be an integer or nonblank string. Duplicates cost one unit each. The handler must still validate addresses, permissions, optional cc/bcc fields, groups, forwarding and expansion. A counted tool must reject secondary or implicit destinations that escape this list.
 
 Changing the field changes the binding. Drain pending operations and preserve old receipt access before a registry change. A tool without this setting continues to rely on accurate issuer declarations. In one shared effect, choose a common unit across all tools. A cap on the number of recipients does not constrain the sensitivity of each message.
+
+## Parent and child runs
+
+A18 permits one level of child runs, with up to 128 children per parent. Create the parent first, then create each child with the keyword-only `parent_run_id`. The SDK omits the field for independent roots and validates the exact parent echo for children.
+
+```python
+with ActionIssuerClient(os.environ["FIREBREAK_URL"], os.environ["FIREBREAK_ISSUER_TOKEN"]) as issuer:
+    root = issuer.create_run("case_root", {"read": 20, "private_read": 5, "write": 3, "external": 1})
+    child = issuer.create_run(
+        "case_child", {"read": 5, "private_read": 2, "write": 1, "external": 1},
+        parent_run_id=root["run_id"],
+    )
+```
+
+The parent budget covers its own reservations and all child reservations. Each child also has its own limits. Private-read generation for external approval is group-wide across the parent and children. A parent stop covers the children. A child stop applies only to that child. Independent roots remain separate. These controls cannot cancel already dispatched work. Trusted issuers must assign related work to the same group and avoid creating independent roots to bypass limits.

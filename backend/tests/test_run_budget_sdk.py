@@ -115,3 +115,40 @@ def test_weighted_grant_requires_exact_response(returned):
         with pytest.raises(GatewayError):
             issuer.issue(grant_id="g", agent="a", run_id="r", tool="records.read", arguments={},
                          expires_at=int(time.time()) + 300, max_calls=1, units_per_call=2)
+
+
+def test_child_run_contract():
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append((request.url.path, request.headers["authorization"], body))
+        return httpx.Response(200, json=body)
+
+    with ActionIssuerClient("https://gateway.example", TOKEN, transport=httpx.MockTransport(handler)) as issuer:
+        child = issuer.create_run("child", LIMITS, parent_run_id="root")
+    assert child == {"run_id": "child", "limits": LIMITS, "parent_run_id": "root"}
+    assert calls == [("/v1/action-runs", "Bearer " + TOKEN, child)]
+
+
+@pytest.mark.parametrize("parent", ["child", "", "../root", True, 5])
+def test_invalid_parent_not_sent(parent):
+    def handler(request):
+        raise AssertionError("unexpected request")
+
+    with ActionIssuerClient("https://gateway.example", TOKEN, transport=httpx.MockTransport(handler)) as issuer:
+        with pytest.raises(ValueError):
+            issuer.create_run("child", LIMITS, parent_run_id=parent)
+
+
+@pytest.mark.parametrize("body", [
+    {"run_id": "child", "limits": LIMITS},
+    {"run_id": "child", "limits": LIMITS, "parent_run_id": "other"},
+    {"run_id": "child", "limits": LIMITS, "parent_run_id": None},
+    {"run_id": "child", "limits": LIMITS, "parent_run_id": "root", "extra": 1},
+])
+def test_child_requires_exact_echo(body):
+    with ActionIssuerClient("https://gateway.example", TOKEN,
+                            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))) as issuer:
+        with pytest.raises(GatewayError):
+            issuer.create_run("child", LIMITS, parent_run_id="root")

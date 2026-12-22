@@ -47,6 +47,7 @@ class Limits(Payload):
 class Run(Payload):
     run_id: Identifier
     limits: Limits
+    parent_run_id: Identifier | None = None
 
 
 class Grant(Payload):
@@ -324,7 +325,10 @@ def create_app(env=None, *, transport=None):
 
         @app.post("/v1/action-runs", dependencies=[Depends(trusted)])
         def create_run(body: Run):
-            return app.state.actions.create_run(workspace, body.run_id, body.limits.model_dump())
+            if "parent_run_id" in body.model_fields_set and body.parent_run_id is None:
+                raise HTTPException(422, "invalid_parent")
+            return app.state.actions.create_run(workspace, body.run_id, body.limits.model_dump(),
+                                                 parent_run_id=body.parent_run_id)
 
         @app.get("/v1/action-runs/{run_id}", dependencies=[Depends(reviewer)])
         def run_state(run_id: Identifier):

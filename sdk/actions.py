@@ -54,7 +54,7 @@ def _positive(value):
 class ActionIssuerClient(_Client):
     """Trusted backend only. Independently approve the exact tool arguments."""
 
-    def create_run(self, run_id, limits):
+    def create_run(self, run_id, limits, *, parent_run_id=None):
         """Create an immutable run budget before issuing grants for the run."""
         effects = {"read", "private_read", "write", "external"}
         if (type(limits) is not dict or set(limits) != effects
@@ -62,10 +62,18 @@ class ActionIssuerClient(_Client):
                        for value in limits.values())):
             raise ValueError("Invalid run limits")
         body = {"run_id": _identifier(run_id), "limits": dict(limits)}
+        if parent_run_id is not None:
+            body["parent_run_id"] = _identifier(parent_run_id)
+            if body["parent_run_id"] == body["run_id"]:
+                raise ValueError("Run cannot be its own parent")
         result = self._post("/v1/action-runs", body)
         returned = result.get("limits")
-        if (set(result) != {"run_id", "limits"} or type(result.get("run_id")) is not str
-                or result["run_id"] != body["run_id"] or type(returned) is not dict
+        if (set(result) != set(body) or type(result.get("run_id")) is not str
+                or result["run_id"] != body["run_id"]
+                or ("parent_run_id" in body and
+                    (type(result.get("parent_run_id")) is not str
+                     or result["parent_run_id"] != body["parent_run_id"]))
+                or type(returned) is not dict
                 or set(returned) != effects
                 or any(type(returned[key]) is not int or returned[key] != body["limits"][key]
                        for key in effects)):

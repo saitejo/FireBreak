@@ -9,6 +9,7 @@ from backend.ledger import Denied
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _TOOL = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\Z")
+MAX_CHILDREN = 128
 EFFECTS = ("read", "private_read", "write", "external")
 _BINDING = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -107,6 +108,52 @@ def _verify_totals(db):
                   END""")
 
 
+def _install_delegation(db):
+    # A17 rows have no parent. Migration cannot join previously independent histories.
+    for table in ("action_budgets", "action_events"):
+        if "parent_run_id" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN parent_run_id TEXT")
+    db.execute("""CREATE INDEX IF NOT EXISTS action_children
+                  ON action_budgets(workspace,parent_run_id,run_id)""")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS action_budget_creation
+                  ON action_events(workspace,run_id) WHERE event='run_created'""")
+    # The append-only creation event independently records the original parent.
+    invalid = db.execute("""
+        SELECT 1 FROM action_budgets b
+        LEFT JOIN action_events e ON e.workspace=b.workspace AND e.run_id=b.run_id AND e.event='run_created'
+        LEFT JOIN action_budgets p ON p.workspace=b.workspace AND p.run_id=b.parent_run_id
+        WHERE e.seq IS NULL OR b.parent_run_id IS NOT e.parent_run_id
+          OR (b.parent_run_id IS NOT NULL AND (
+              p.run_id IS NULL OR p.parent_run_id IS NOT NULL OR b.run_id=b.parent_run_id
+              OR b.read>p.read OR b.private_read>p.private_read OR b.write>p.write OR b.external>p.external))
+        UNION ALL
+        SELECT 1 FROM action_events e LEFT JOIN action_budgets b
+          ON b.workspace=e.workspace AND b.run_id=e.run_id
+        WHERE e.event='run_created' AND b.run_id IS NULL
+        UNION ALL
+        SELECT 1 FROM action_budgets WHERE parent_run_id IS NOT NULL
+          GROUP BY workspace,parent_run_id HAVING count(*)>?
+        LIMIT 1
+    """, (MAX_CHILDREN,)).fetchone()
+    # Local totals have already been independently checked against the operation log.
+    over = db.execute("""
+        SELECT 1 FROM action_totals t
+        JOIN action_budgets b ON b.workspace=t.workspace AND b.run_id=t.run_id
+        JOIN action_budgets p ON p.workspace=b.workspace AND p.run_id=coalesce(b.parent_run_id,b.run_id)
+        GROUP BY p.workspace,p.run_id,t.effect
+        HAVING sum(t.units)>CASE t.effect WHEN 'read' THEN p.read WHEN 'private_read' THEN p.private_read
+                               WHEN 'write' THEN p.write WHEN 'external' THEN p.external ELSE 0 END
+        LIMIT 1
+    """).fetchone()
+    if invalid or over:
+        raise sqlite3.DatabaseError("inconsistent delegated budget")
+
+
+# One indexed lookup per member, independently of the number of historical operations.
+_FAMILY = """SELECT ? UNION ALL SELECT run_id FROM action_budgets
+             WHERE workspace=? AND parent_run_id=?"""
+
+
 class ActionLedger:
     def __init__(self, path, *, require_budget=False):
         self.require_budget = require_budget
@@ -160,6 +207,7 @@ class ActionLedger:
                 if mismatch or orphan or invalid:
                     raise sqlite3.DatabaseError("inconsistent action ledger")
                 _verify_totals(db)
+                _install_delegation(db)
                 db.commit()
             except BaseException:
                 db.rollback()
@@ -176,10 +224,10 @@ class ActionLedger:
             db.close()
 
     @staticmethod
-    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None):
+    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id) VALUES(?,?,?,?,?,?,?)",
-            (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id),
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id) VALUES(?,?,?,?,?,?,?,?)",
+            (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id),
         )
 
     @contextmanager
@@ -209,60 +257,99 @@ class ActionLedger:
             raise Denied("run_stopped")
 
     @staticmethod
-    def _limits(db, workspace, run_id):
-        row = db.execute("SELECT * FROM action_budgets WHERE workspace=? AND run_id=?",
-                         (workspace, run_id)).fetchone()
-        return {effect: row[effect] for effect in EFFECTS} if row else None
+    def _budget(db, workspace, run_id):
+        return db.execute("SELECT * FROM action_budgets WHERE workspace=? AND run_id=?",
+                          (workspace, run_id)).fetchone()
+
+    @staticmethod
+    def _family_usage(db, workspace, root):
+        return db.execute(f"""SELECT effect,sum(units) FROM action_totals
+                              WHERE workspace=? AND run_id IN ({_FAMILY}) GROUP BY effect""",
+                          (workspace, root, workspace, root))
 
     def _check_run(self, db, workspace, run_id, effect=None, units=1, *, require_budget=False):
         self._require_running(db, workspace, run_id)
-        limits = self._limits(db, workspace, run_id)
-        if limits is None:
+        budget = self._budget(db, workspace, run_id)
+        if budget is None:
             if self.require_budget or require_budget or units != 1:
                 raise Denied("budget_required")
             return
-        if effect is not None:
-            total = db.execute("""SELECT units FROM action_totals
+        parent = budget["parent_run_id"]
+        if parent is not None:
+            self._require_running(db, workspace, parent)
+            root = self._budget(db, workspace, parent)
+            if not root or root["parent_run_id"] is not None:
+                raise Denied("invalid_parent")
+        else:
+            root = budget
+        if effect is None:
+            return
+        if parent is not None:
+            local = db.execute("""SELECT units FROM action_totals
                                   WHERE workspace=? AND run_id=? AND effect=?""",
                                (workspace, run_id, effect)).fetchone()
-            if (total[0] if total else 0) + units > limits[effect]:
+            if (local[0] if local else 0) + units > budget[effect]:
                 raise Denied("run_limit")
+        total = db.execute(f"""SELECT coalesce(sum(units),0) FROM action_totals
+                               WHERE workspace=? AND run_id IN ({_FAMILY}) AND effect=?""",
+                           (workspace, root["run_id"], workspace, root["run_id"], effect)).fetchone()[0]
+        if total + units > root[effect]:
+            raise Denied("run_limit")
 
-    def create_run(self, workspace, run_id, limits):
+    def create_run(self, workspace, run_id, limits, *, parent_run_id=None):
         with self._transaction(workspace, "create_run") as db:
             _id(run_id)
             if (type(limits) is not dict or set(limits) != set(EFFECTS)
                     or any(type(n) is not int or not 0 <= n <= 1_000_000 for n in limits.values())):
                 raise Denied("invalid_limits")
             self._require_running(db, workspace, run_id)
-            existing = self._limits(db, workspace, run_id)
+            reply = {"run_id": run_id, "limits": dict(limits)}
+            if parent_run_id is not None:
+                _id(parent_run_id)
+                self._require_running(db, workspace, parent_run_id)
+                parent = self._budget(db, workspace, parent_run_id)
+                if (run_id == parent_run_id or not parent or parent["parent_run_id"] is not None
+                        or any(limits[e] > parent[e] for e in EFFECTS)):
+                    raise Denied("invalid_parent")
+                reply["parent_run_id"] = parent_run_id
+            existing = self._budget(db, workspace, run_id)
             if existing is not None:
-                if existing != limits:
+                if existing["parent_run_id"] != parent_run_id or any(existing[e] != limits[e] for e in EFFECTS):
                     raise Denied("budget_conflict")
-            else:
-                if db.execute("SELECT 1 FROM action_grants WHERE workspace=? AND run_id=? LIMIT 1",
-                              (workspace, run_id)).fetchone():
-                    raise Denied("run_already_started")
-                db.execute("INSERT INTO action_budgets VALUES(?,?,?,?,?,?)",
-                           (workspace, run_id, *(limits[e] for e in EFFECTS)))
-                self._event(db, workspace, "run_created", run_id=run_id)
-            return {"run_id": run_id, "limits": dict(limits)}
+                return reply
+            if db.execute("SELECT 1 FROM action_grants WHERE workspace=? AND run_id=? LIMIT 1",
+                          (workspace, run_id)).fetchone():
+                raise Denied("run_already_started")
+            if parent_run_id is not None and db.execute(
+                "SELECT count(*) FROM action_budgets WHERE workspace=? AND parent_run_id=?",
+                (workspace, parent_run_id),
+            ).fetchone()[0] >= MAX_CHILDREN:
+                raise Denied("child_limit")
+            db.execute("""INSERT INTO action_budgets(workspace,run_id,read,private_read,write,external,parent_run_id)
+                          VALUES(?,?,?,?,?,?,?)""", (workspace, run_id, *(limits[e] for e in EFFECTS), parent_run_id))
+            self._event(db, workspace, "run_created", run_id=run_id, parent_run_id=parent_run_id)
+            return reply
 
     def run_state(self, workspace, run_id):
         _id(workspace)
         _id(run_id)
         with self._connection() as db:
             db.execute("BEGIN")
-            limits = self._limits(db, workspace, run_id)
-            if limits is None:
+            budget = self._budget(db, workspace, run_id)
+            if budget is None:
                 raise Denied("budget_not_found")
+            parent = budget["parent_run_id"]
             used = dict.fromkeys(EFFECTS, 0)
-            used.update(dict(db.execute("""SELECT effect, units FROM action_totals
-                                           WHERE workspace=? AND run_id=?""", (workspace, run_id))))
-            stopped = db.execute("SELECT stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
-                                 (workspace, run_id)).fetchone()
-            return {"run_id": run_id, "limits": limits, "used": used,
-                    "stopped_at": stopped[0] if stopped else None}
+            # A child has no descendants. A parent's balance includes children, even stopped ones.
+            used.update(dict(self._family_usage(db, workspace, run_id)))
+            stopped = db.execute("""SELECT min(stopped_at) FROM action_stops
+                                    WHERE workspace=? AND run_id IN (?,?)""",
+                                 (workspace, run_id, parent)).fetchone()[0]
+            result = {"run_id": run_id, "limits": {e: budget[e] for e in EFFECTS},
+                      "used": used, "stopped_at": stopped}
+            if parent is not None:
+                result["parent_run_id"] = parent
+            return result
 
     def stop(self, workspace, run_id):
         """Fence future admissions, even when the run has no grants yet."""
@@ -315,11 +402,14 @@ class ActionLedger:
     def _receipt(row, fresh):
         return {"operation_id": row["operation_id"], "status": row["status"], "fresh": fresh}
 
-    @staticmethod
-    def _generation(db, workspace, run_id):
-        return db.execute("""SELECT coalesce(sum(calls),0) FROM action_totals
-                             WHERE workspace=? AND run_id=? AND effect IN ('private_read','legacy')""",
-                          (workspace, run_id)).fetchone()[0]
+    @classmethod
+    def _generation(cls, db, workspace, run_id):
+        budget = cls._budget(db, workspace, run_id)
+        root = (budget and budget["parent_run_id"]) or run_id
+        return db.execute(f"""SELECT coalesce(sum(calls),0) FROM action_totals
+                              WHERE workspace=? AND run_id IN ({_FAMILY})
+                                AND effect IN ('private_read','legacy')""",
+                          (workspace, root, workspace, root)).fetchone()[0]
 
     def approve(self, workspace, grant_id, agent, run_id, tool, binding, generation, used_calls):
         """Authorize the next external reservation at one precise private-read generation."""
@@ -456,15 +546,22 @@ class ActionLedger:
             try:
                 grants = [self._public_grant(row) for row in db.execute(
                     """WITH history AS (
-                         SELECT run_id, sum(calls) AS generation FROM action_totals
-                         WHERE workspace=? AND effect IN ('private_read','legacy') GROUP BY run_id
+                         SELECT coalesce(b.parent_run_id,t.run_id) AS root, sum(t.calls) AS generation
+                         FROM action_totals t LEFT JOIN action_budgets b
+                           ON b.workspace=t.workspace AND b.run_id=t.run_id
+                         WHERE t.workspace=? AND t.effect IN ('private_read','legacy') GROUP BY root
                        )
-                       SELECT g.*, coalesce(h.generation,0) AS generation, r.approved_until, s.stopped_at
-                       FROM action_grants g LEFT JOIN history h ON g.run_id=h.run_id
+                       SELECT g.*, b.parent_run_id, coalesce(h.generation,0) AS generation, r.approved_until,
+                         CASE WHEN s.stopped_at IS NULL THEN p.stopped_at WHEN p.stopped_at IS NULL THEN s.stopped_at
+                              ELSE min(s.stopped_at,p.stopped_at) END AS stopped_at
+                       FROM action_grants g
+                       LEFT JOIN action_budgets b ON b.workspace=g.workspace AND b.run_id=g.run_id
+                       LEFT JOIN history h ON coalesce(b.parent_run_id,g.run_id)=h.root
                        LEFT JOIN action_stops s ON s.workspace=g.workspace AND s.run_id=g.run_id
+                       LEFT JOIN action_stops p ON p.workspace=g.workspace AND p.run_id=b.parent_run_id
                        LEFT JOIN action_reviews r ON r.workspace=g.workspace AND r.grant_id=g.grant_id
                          AND r.generation=h.generation AND r.used_calls=g.used_calls
-                         AND s.stopped_at IS NULL AND g.revoked=0 AND r.approved_until>?
+                         AND s.stopped_at IS NULL AND p.stopped_at IS NULL AND g.revoked=0 AND r.approved_until>?
                        WHERE g.workspace=? ORDER BY g.created_at DESC,g.rowid DESC""",
                     (workspace, int(time.time()), workspace)
                 )]
