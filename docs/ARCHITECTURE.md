@@ -74,6 +74,12 @@ The operation log remains the accounting source. Summing indexed per-run counter
 
 One business action can have many valid grants after reassignment. Exact arguments alone cannot tell a retry from two legitimate purchases or recurring messages. With a stable issuer-owned intent ID, a partial unique index on workspace and intent allows only one committed reservation across those grants. Missing evidence leaves the ID consumed. The separate [intent proof and failure model](INTENTS.md) cover the limits of this guarantee. Set `FB_REQUIRE_ACTION_INTENT=yes` to persist mandatory IDs for writes and sends on the volume. Historical unkeyed operations need independent reconciliation.
 
+## Multi-effect compound actions (A24)
+
+A registered handler can declare `effect_fields` (2–4 dimensions, with `write` or `external` as primary) mapping each effect to a top-level identifier list in the arguments. An issuer supplies an immutable `effect_units` vector on a single-use (`max_calls=1`) intent grant with `units_per_call == effect_units[primary]`. On admission, the gateway atomically checks and charges every declared dimension in both the child and parent budgets, rolling back completely if any coordinate exceeds capacity. When a compound action combines `external` and `private_read`, prior operator review is required even at private-read generation 0, and admitting the action increments the family private-read generation so sibling approvals become stale.
+
+A SQLite trigger (`count_secondary_effects`) maintains secondary dimensions in `action_totals`, and startup independently recomputes them via `json_each(o.effect_units)`. A separate `effect_epoch` column and `effects_{table}_v1` trigger fence archived A23 writers so they cannot admit operations that ignore `effect_units`. [Paired measurements](../ARCHITECTURE_COMPARISONS.md) record both the safety outcomes and the modest reopen/sequential latency overhead. Declared vectors bound registered list lengths only and cannot infer semantic sensitivity.
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.

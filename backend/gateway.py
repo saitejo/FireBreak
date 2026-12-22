@@ -328,7 +328,9 @@ def create_app(env=None, *, transport=None):
             handler = tools[body.tool]
             if "intent_id" in body.model_fields_set and body.intent_id is None:
                 raise HTTPException(422, "invalid_intent")
-            handler.verify_units(body.arguments, body.units_per_call)
+            if "effect_units" in body.model_fields_set and body.effect_units is None:
+                raise HTTPException(422, "invalid_unit_count")
+            handler.verify_units(body.arguments, body.units_per_call, body.effect_units)
             return app.state.actions.issue(workspace, binding=handler.binding(body.arguments),
                                            require_budget=handler.unit_field is not None, effect=handler.effect,
                                            **body.model_dump(exclude={"arguments"}))

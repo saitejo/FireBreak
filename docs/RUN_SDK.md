@@ -103,3 +103,44 @@ Use the same durable intent ID for grants representing the same business action,
 The issuer must derive intent identity from trusted business records. A new intent ID for the same action can bypass this deduplication boundary. Keep provider-side idempotency and independent reconciliation. The agent API remains unchanged and never chooses the intent ID at execution time.
 
 Strict intent enforcement is persisted per actions database. Clearing the environment setting cannot disable a previous opt-in. Reconcile old unkeyed work before migrating. See [intent safety and recovery](INTENTS.md) and the [deployment procedure](../deploy/README.md).
+
+## Compound tool effects
+
+A24 allows an issuer to bind multiple effect dimensions to one action. Configure the customer handler with a primary `effect` and an `effect_fields` mapping. For example, a send operation may read records and update tickets as well as contact recipients.
+
+```json
+{
+  "email.send": {
+    "url": "https://tools.example.com/send",
+    "token": "<unique-handler-secret>",
+    "effect": "external",
+    "version": "v2",
+    "effect_fields": {
+      "external": "recipients",
+      "private_read": "records",
+      "write": "tickets"
+    }
+  }
+}
+```
+
+The mapped fields are top-level nonempty lists of nonblank strings or integer IDs in the approved arguments. The gateway counts their items. The primary effect is external when present, otherwise write. Use a version change when the handler's effects or contract change.
+
+```python
+with ActionIssuerClient(os.environ["FIREBREAK_URL"], os.environ["FIREBREAK_ISSUER_TOKEN"]) as issuer:
+    grant = issuer.issue(
+        grant_id=approved_grant_id, agent="support", run_id=approved_run_id,
+        tool="email.send", arguments=approved_arguments,
+        expires_at=approved_expiry, max_calls=1, intent_id=business_intent_id,
+        units_per_call=len(approved_arguments["recipients"]),
+        effect_units={
+            "external": len(approved_arguments["recipients"]),
+            "private_read": len(approved_arguments["records"]),
+            "write": len(approved_arguments["tickets"]),
+        },
+    )
+```
+
+The issuer supplies two to four effect dimensions with integer counts from 1 through 1,000,000. At least one dimension must be write or external. Compound grants require an intent ID, one call and a run budget. The SDK checks the primary count against `units_per_call` and verifies the exact vector in the response. The agent cannot choose the vector.
+
+A compound private-read and external action requires exact operator approval even at generation zero on a fresh run. Use the existing operator approval route with the grant's exact arguments and current generation and used-call count. The issuer must verify the handler's actual effects and the meaning of each item. Counts cannot bound unreported downstream work or replace provider-side idempotency.

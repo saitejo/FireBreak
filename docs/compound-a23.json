@@ -1,0 +1,91 @@
+{
+  "compound_support": false,
+  "fresh": {
+    "status": 200,
+    "posts": 1,
+    "gets": 0,
+    "root_used": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    },
+    "child_used": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    }
+  },
+  "reviewed": {
+    "stale_status": 403,
+    "cross_grant_status": 403,
+    "posts": 3,
+    "gets": 1,
+    "root_used": {
+      "read": 0,
+      "private_read": 2,
+      "write": 0,
+      "external": 2
+    },
+    "child_used": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    }
+  },
+  "child_cap": {
+    "status": 200,
+    "export_posts": 1,
+    "root_delta": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    },
+    "child_delta": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    }
+  },
+  "parent_cap": {
+    "status": 200,
+    "export_posts": 1,
+    "root_delta": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    },
+    "child_delta": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 2
+    }
+  },
+  "legacy_control": {
+    "posts": 1,
+    "used": {
+      "read": 0,
+      "private_read": 0,
+      "write": 1,
+      "external": 0
+    }
+  },
+  "race": {
+    "posts": 16,
+    "gets": 0,
+    "allowed": 16,
+    "denied": 0,
+    "root_used": {
+      "read": 0,
+      "private_read": 0,
+      "write": 0,
+      "external": 32
+    }
+  }
+}

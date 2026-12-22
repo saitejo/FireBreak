@@ -232,3 +232,37 @@ Reopen time fell 40.1% and 49.7% respectively. The larger reservation p95 rose 0
 | 128 | 0.953 → 0.730 | 1.199 → 0.973 | 35.307 → 5.588 | 127.484 → 9.988 | 3.403 → 1.789 |
 
 Median burst p95 improved 14.25× and 12.76× respectively. The range of individual paired burst p95 ratios was 9.89–17.96× and 8.85–18.07×. These are observations from one machine with a shared runtime and correlated storage conditions. This is a synthetic private-read admission profile. It cannot establish an independent service-level objective, user-visible agent speedup, or a 1,000× gain.
+
+## A24 premeasurement contract · multi-effect actions
+
+Freeze A23 (7d73efb). Compare the same synthetic export handler, arguments, units, identities and failure schedule. A23 can only label this handler external. A24 registers a top-level identifier list for every declared dimension and requires an independently supplied exact unit vector on a single-use intent grant. Compare unreviewed sends at generation zero, valid review, stale and reused review, partial budget failures in the child and parent, unknown outcomes, credential restart, recovery and replay. Count actual handler dispatches and units in each ledger. Require no unreviewed private exports, no partial charges, capacity inflation or stale-writer admission. Preserve reviewed traffic under sufficient limits, unrelated runs, and the legacy single-effect controls. Race sibling grants against a scarce secondary dimension. Compare the same burst profiles and restart costs against A23. Record review and integration burdens. Even a successful result covers declared quantities only. Do not infer semantic sensitivity from a list length.
+
+**A24 versus A23 (7d73efb).** Retain on `work_best`. Each compound grant binds an immutable `effect_units` JSON vector alongside `intent_id`, `max_calls=1`, and `units_per_call == effect_units[primary]`, validated against `effect_fields` on the registered handler. Atomic reservation checks and charges every declared dimension in both child and parent budgets, rolling back cleanly with zero partial charges on any failure. Compound actions combining `external` and `private_read` require prior operator review even at private-read generation 0, reject stale or reused reviews, and increment the family private-read generation so sibling approvals become stale. A separate `effect_epoch` column and `effects_{table}_v1` trigger fence archived A23 writers even when they repair `fence_{table}_v1`.
+
+| Compound trace (`experiments/compound_trace.py`) | A23 ([raw](docs/compound-a23.json)) | A24 ([raw](docs/compound-a24.json)) |
+| --- | --- | --- |
+| Unreviewed `fresh` export (gen 0) | HTTP 200, 1 POST, root/child `external=2` | HTTP 403, 0 POSTs, 0 charges |
+| `reviewed` export (stale/cross/recover/replay) | `stale=403`, `cross=403`, 3 POSTs, 1 GET; root `{private_read:2, write:0, external:2}`, child `{private_read:0, write:0, external:2}` | `stale=403`, `cross=403`, 3 POSTs, 1 GET; root `{private_read:5, write:1, external:2}`, child `{private_read:3, write:1, external:2}` |
+| `child_cap` partial budget failure | HTTP 200, 1 export POST, delta `external=2` | HTTP 403, 0 export POSTs, 0 delta |
+| `parent_cap` partial budget failure | HTTP 200, 1 export POST, delta `external=2` | HTTP 403, 0 export POSTs, 0 delta |
+| `legacy_control` single-effect write | 1 POST, `write=1` | 1 POST, `write=1` |
+| 16-way sibling `race` on scarce `private_read` | 16/16 allowed, 0 denied, root `external=32` | 1/16 allowed, 15 denied, root `{private_read:3, write:1, external:2}` |
+
+In the [writer upgrade check](docs/compound-writer-fencing.json) against frozen A23 (`7d73efb`), **12/12** attempts across both startup orders (`before`/`after`) and all six scenarios (`approval`, `cap`, `independent`, `issue`, `private`, `stop`) were fenced (`obsolete_writer`).
+
+[Paired contention](docs/compound-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/compound-startup.json) (seeds 42–46, 25 samples, ms) disclose honest latency regressions from the added `effect_epoch` and vector trigger checks:
+
+| Workload | Metric | A23 | A24 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.494 ms | 0.518 ms | +4.8% |
+| 2 children | Burst p95 | 6.960 ms | 7.157 ms | 0.97× |
+| 2 children | Reopen median | 0.870 ms | 1.091 ms | +25.3% |
+| 128 children | Sequential median | 0.702 ms | 0.717 ms | +2.1% |
+| 128 children | Burst p95 | 9.903 ms | 9.364 ms | 1.06× |
+| 128 children | Reopen median | 1.693 ms | 1.953 ms | +15.4% |
+| 100 ops | Reopen median | 0.795 ms | 0.982 ms | +23.5% |
+| 100 ops | Reservation median / p95 | 0.510 / 0.603 ms | 0.508 / 0.611 ms | −0.4% / +1.3% |
+| 100,000 ops | Reopen median | 61.380 ms | 66.863 ms | +8.9% |
+| 100,000 ops | Reservation median / p95 | 0.590 / 0.819 ms | 0.636 / 0.807 ms | +8.0% / −1.5% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A24 volume to A23 or earlier; older binaries ignore `effect_units` and `effect_epoch` and are fenced on write. Drain all A23 writers before upgrading. Declared unit vectors cover only registered top-level identifier list lengths and cannot infer semantic sensitivity or hidden side effects.

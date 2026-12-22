@@ -1,5 +1,6 @@
 """Transactional, workspace-scoped authorization for bounded tool actions."""
 from contextlib import contextmanager
+import json
 import os
 import re
 import secrets
@@ -93,10 +94,44 @@ def _ensure_trigger(db, name, definition):
         db.execute(definition)
 
 
+def _encode_units(vector, effect, units):
+    if (type(vector) is not dict or len(vector) < 2 or not vector.keys() <= set(EFFECTS)
+            or effect != ("external" if "external" in vector else "write")
+            or vector.get(effect) != units
+            or any(type(n) is not int or not 1 <= n <= 1_000_000 for n in vector.values())):
+        raise Denied("invalid_unit_count")
+    return json.dumps(vector, sort_keys=True, separators=(",", ":"))
+
+
+def _install_vectors(db):
+    # Fail at startup on SQLite builds missing JSON support, before accepting traffic.
+    db.execute("SELECT key FROM json_each('{}')").fetchall()
+    for table in ("action_grants", "action_operations"):
+        if "effect_units" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN effect_units TEXT")
+        db.execute(f"""CREATE INDEX IF NOT EXISTS compound_{table} ON {table}(workspace,run_id)
+                       WHERE effect_units IS NOT NULL""")
+    for g in db.execute("""SELECT effect_units,intent_effect,units_per_call,intent_id
+                           FROM action_grants WHERE effect_units IS NOT NULL"""):
+        try:
+            if (_encode_units(json.loads(g[0]), g[1], g[2]) != g[0] or g[3] is None):
+                raise Denied("invalid_unit_count")
+        except (ValueError, RecursionError, Denied):
+            raise sqlite3.DatabaseError("inconsistent effect units") from None
+
+
 def _verify_totals(db):
     """Install once on upgrade, then independently recompute and reject drift."""
     summary = """SELECT workspace,run_id,effect,count(*) AS calls,sum(units) AS units
                  FROM action_operations GROUP BY workspace,run_id,effect"""
+    if db.execute("SELECT 1 FROM action_operations WHERE effect_units IS NOT NULL LIMIT 1").fetchone():
+        # Reduce the indexed primary history before combining with secondary charges.
+        summary = f"""SELECT workspace,run_id,effect,sum(calls) AS calls,sum(units) AS units
+                      FROM ({summary} UNION ALL
+                            SELECT o.workspace,o.run_id,j.key,1,j.value
+                            FROM action_operations o, json_each(o.effect_units) j
+                            WHERE o.effect_units IS NOT NULL AND j.key!=o.effect)
+                      GROUP BY workspace,run_id,effect"""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='action_totals'").fetchone():
         db.execute("""CREATE TABLE action_totals (
                     workspace TEXT NOT NULL, run_id TEXT NOT NULL, effect TEXT NOT NULL,
@@ -120,6 +155,18 @@ def _verify_totals(db):
                     INSERT INTO action_totals VALUES(NEW.workspace,NEW.run_id,NEW.effect,1,NEW.units)
                     ON CONFLICT(workspace,run_id,effect) DO UPDATE
                     SET calls=calls+1,units=units+NEW.units;
+                  END""")
+
+
+    _ensure_trigger(db, "count_secondary_effects",
+                    """CREATE TRIGGER count_secondary_effects AFTER INSERT ON action_operations
+                  WHEN NEW.effect_units IS NOT NULL
+                  BEGIN
+                    INSERT INTO action_totals
+                    SELECT NEW.workspace,NEW.run_id,key,1,value FROM json_each(NEW.effect_units)
+                    WHERE key!=NEW.effect
+                    ON CONFLICT(workspace,run_id,effect) DO UPDATE
+                    SET calls=calls+1,units=units+excluded.units;
                   END""")
 
 
@@ -174,6 +221,15 @@ def _install_writer_fence(db):
     for table in ("action_operations", "action_events"):
         if "writer_epoch" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
             db.execute(f"ALTER TABLE {table} ADD COLUMN writer_epoch INTEGER")
+        # A20–A23 can reinstall the epoch-2 guard. An independent guard survives that repair.
+        if "effect_epoch" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN effect_epoch INTEGER")
+        _ensure_trigger(db, f"effects_{table}_v1",
+                        f"""CREATE TRIGGER effects_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.effect_epoch IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
         _ensure_trigger(db, f"fence_{table}_v1",
@@ -198,6 +254,7 @@ def _install_intents(db):
         SELECT 1 FROM action_grants WHERE intent_id IS NOT NULL
         GROUP BY workspace,intent_id
         HAVING min(max_calls)!=1 OR max(max_calls)!=1 OR min(units_per_call)!=max(units_per_call)
+            OR min(coalesce(effect_units,''))!=max(coalesce(effect_units,''))
             OR min(tool)!=max(tool) OR min(binding)!=max(binding)
             OR min(intent_effect)!=max(intent_effect) OR count(intent_effect)!=count(*)
             OR min(intent_effect) NOT IN ('external','write')
@@ -217,7 +274,7 @@ def _verify_grants_and_operations(db):
            OR g.used_calls != (SELECT count(*) FROM action_operations o
                                WHERE o.workspace=g.workspace AND o.grant_id=g.grant_id)
            OR typeof(g.units_per_call)!='integer' OR g.units_per_call NOT BETWEEN 1 AND 1000000
-           OR (g.units_per_call!=1 AND NOT EXISTS (
+           OR ((g.units_per_call!=1 OR g.effect_units IS NOT NULL) AND NOT EXISTS (
                 SELECT 1 FROM action_budgets b WHERE b.workspace=g.workspace AND b.run_id=g.run_id))
         LIMIT 1
     """).fetchone()
@@ -230,6 +287,7 @@ def _verify_grants_and_operations(db):
         FROM action_operations o
         LEFT JOIN action_grants g ON o.workspace=g.workspace AND o.grant_id=g.grant_id
         WHERE g.grant_id IS NULL OR o.operation_id IS NULL
+           OR o.effect_units IS NOT g.effect_units
            OR o.agent!=g.agent OR o.run_id!=g.run_id OR o.units!=g.units_per_call
            OR typeof(o.units)!='integer' OR o.effect NOT IN ('read','private_read','external','write','legacy')
            OR o.intent_id IS NOT g.intent_id OR (g.intent_id IS NOT NULL AND o.effect!=g.intent_effect)
@@ -285,7 +343,11 @@ class ActionLedger:
                     # Earlier versions didn't record effects. Treat previous calls as potentially private.
                     db.execute("ALTER TABLE action_operations ADD COLUMN effect TEXT NOT NULL DEFAULT 'legacy'")
                 db.execute("CREATE INDEX IF NOT EXISTS action_run_effects ON action_operations(workspace,run_id,effect)")
+                for table in ("action_grants", "action_operations"):
+                    if "effect_units" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN effect_units TEXT")
                 _install_intents(db)
+                _install_vectors(db)
                 _verify_grants_and_operations(db)
                 _verify_totals(db)
                 _verify_budget_limits(db)
@@ -358,7 +420,7 @@ class ActionLedger:
     @staticmethod
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch) VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch) VALUES(?,?,?,?,?,?,?,?,?,1)",
             (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH),
         )
 
@@ -535,7 +597,7 @@ class ActionLedger:
             raise Denied("intent_consumed")
 
     def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1,
-              *, require_budget=False, intent_id=None, effect=None):
+              *, require_budget=False, intent_id=None, effect=None, effect_units=None):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -545,15 +607,21 @@ class ActionLedger:
             _positive(max_calls)
             if _positive(units_per_call) > 1_000_000:
                 raise Denied("invalid_input")
-            self._check_run(db, workspace, run_id, units=units_per_call, require_budget=require_budget)
+            encoded = None
+            if effect_units is not None:
+                encoded = _encode_units(effect_units, effect, units_per_call)
+                if intent_id is None:
+                    raise Denied("intent_required")
+            self._check_run(db, workspace, run_id, units=units_per_call,
+                            require_budget=require_budget or encoded is not None)
             if intent_id is not None:
                 _id(intent_id)
                 if max_calls != 1 or effect not in ("write", "external"):
                     raise Denied("invalid_intent")
-                prior = db.execute("""SELECT tool,binding,units_per_call,intent_effect FROM action_grants
+                prior = db.execute("""SELECT tool,binding,units_per_call,intent_effect,effect_units FROM action_grants
                                       WHERE workspace=? AND intent_id=? LIMIT 1""",
                                    (workspace, intent_id)).fetchone()
-                if prior and tuple(prior) != (tool, binding, units_per_call, effect):
+                if prior and tuple(prior) != (tool, binding, units_per_call, effect, encoded):
                     raise Denied("intent_conflict")
             elif effect not in ("read", "private_read") and self._intent_required(db):
                 raise Denied("intent_required")
@@ -561,8 +629,8 @@ class ActionLedger:
                 "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
             ).fetchone()
             if row:
-                if tuple(row[k] for k in ("agent", "run_id", "tool", "binding", "expires_at", "max_calls", "units_per_call", "intent_id")) != (
-                    agent, run_id, tool, binding, expires_at, max_calls, units_per_call, intent_id
+                if tuple(row[k] for k in ("agent", "run_id", "tool", "binding", "expires_at", "max_calls", "units_per_call", "intent_id", "effect_units")) != (
+                    agent, run_id, tool, binding, expires_at, max_calls, units_per_call, intent_id, encoded
                 ):
                     raise Denied("grant_conflict")
                 return self._public_grant(row)
@@ -571,9 +639,9 @@ class ActionLedger:
             if expires_at <= now:
                 raise Denied("grant_expired")
             db.execute(
-                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now, units_per_call,
-                 intent_id, effect if intent_id is not None else None),
+                 intent_id, effect if intent_id is not None else None, encoded),
             )
             self._event(db, workspace, "grant_issued", grant_id=grant_id)
             return self._public_grant(db.execute(
@@ -582,7 +650,10 @@ class ActionLedger:
 
     @staticmethod
     def _public_grant(row):
-        return {key: row[key] for key in row.keys() if key != "binding"}
+        public = {key: row[key] for key in row.keys() if key not in ("binding", "effect_units")}
+        if row["effect_units"] is not None:
+            public["effect_units"] = json.loads(row["effect_units"])
+        return public
 
     @staticmethod
     def _receipt(row, fresh):
@@ -608,7 +679,10 @@ class ActionLedger:
                     or grant["used_calls"] >= grant["max_calls"]
                     or (grant["agent"], grant["run_id"], grant["tool"], grant["binding"], grant["used_calls"])
                     != (agent, run_id, tool, binding, used_calls)
-                    or generation < 1 or self._generation(db, workspace, run_id) != generation):
+                    or type(generation) is not int or generation < 0
+                    or (generation == 0 and (grant["intent_effect"] != "external"
+                                            or "private_read" not in json.loads(grant["effect_units"] or "{}")))
+                    or self._generation(db, workspace, run_id) != generation):
                 raise Denied("review_scope_mismatch")
             if grant["intent_id"] is None and self._intent_required(db):
                 raise Denied("intent_required")
@@ -664,7 +738,14 @@ class ActionLedger:
             if effect in ("write", "external") and intent is None and self._intent_required(db):
                 raise Denied("intent_required")
             self._require_unused(db, workspace, intent)
-            self._check_run(db, workspace, run_id, effect, grant["units_per_call"])
+            vector = json.loads(grant["effect_units"]) if grant["effect_units"] is not None else None
+            if vector is None:
+                self._check_run(db, workspace, run_id, effect, grant["units_per_call"])
+            else:
+                if _encode_units(vector, effect, grant["units_per_call"]) != grant["effect_units"]:
+                    raise Denied("invalid_unit_count")
+                for coordinate, amount in vector.items():
+                    self._check_run(db, workspace, run_id, coordinate, amount, require_budget=True)
             if effect in ("write", "external") and db.execute(
                 """SELECT 1 FROM action_operations WHERE workspace=? AND grant_id=?
                    AND status IN ('pending','unknown') LIMIT 1""", (workspace, grant_id)
@@ -672,7 +753,7 @@ class ActionLedger:
                 raise Denied("unresolved_action")
             if effect == "external":
                 generation = self._generation(db, workspace, run_id)
-                if generation:
+                if generation or (vector and "private_read" in vector):
                     # Advancing used_calls atomically consumes the approval, even on timeout.
                     approval = db.execute("""SELECT 1 FROM action_reviews WHERE workspace=? AND grant_id=?
                                              AND generation=? AND used_calls=? AND approved_until>?""",
@@ -681,9 +762,9 @@ class ActionLedger:
                         raise Denied("private_run")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
-                 WRITER_EPOCH, intent),
+                 WRITER_EPOCH, intent, grant["effect_units"]),
             )
             db.execute(
                 "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",
@@ -757,7 +838,7 @@ class ActionLedger:
                        LEFT JOIN action_stops s ON s.workspace=g.workspace AND s.run_id=g.run_id
                        LEFT JOIN action_stops p ON p.workspace=g.workspace AND p.run_id=b.parent_run_id
                        LEFT JOIN action_reviews r ON r.workspace=g.workspace AND r.grant_id=g.grant_id
-                         AND r.generation=h.generation AND r.used_calls=g.used_calls
+                         AND r.generation=coalesce(h.generation,0) AND r.used_calls=g.used_calls
                          AND s.stopped_at IS NULL AND p.stopped_at IS NULL AND i.operation_id IS NULL AND g.revoked=0 AND r.approved_until>?
                        WHERE g.workspace=? ORDER BY g.created_at DESC,g.rowid DESC""",
                     (workspace, int(time.time()), workspace)

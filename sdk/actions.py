@@ -80,7 +80,7 @@ class ActionIssuerClient(_Client):
             raise GatewayError("Invalid run budget response")
         return body
 
-    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None):
+    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None):
         if type(max_calls) is not int or not 1 <= max_calls <= 1000:
             raise ValueError("Invalid max_calls")
         if type(units_per_call) is not int or not 1 <= units_per_call <= 1_000_000:
@@ -95,11 +95,29 @@ class ActionIssuerClient(_Client):
             body["intent_id"] = _identifier(intent_id)
             if max_calls != 1:
                 raise ValueError("Intent grants require max_calls=1")
+        if effect_units is not None:
+            effects = {"read", "private_read", "write", "external"}
+            if (type(effect_units) is not dict or not 2 <= len(effect_units) <= 4
+                    or not set(effect_units) <= effects
+                    or not ({"write", "external"} & set(effect_units))
+                    or any(type(n) is not int or not 1 <= n <= 1_000_000 for n in effect_units.values())):
+                raise ValueError("Invalid effect_units")
+            primary = "external" if "external" in effect_units else "write"
+            if intent_id is None or max_calls != 1 or units_per_call != effect_units[primary]:
+                raise ValueError("Compound grants require an intent and matching primary units")
+            body["effect_units"] = dict(effect_units)
         if units_per_call != 1:
             body["units_per_call"] = units_per_call
         result = self._post("/v1/action-grants", body)
         public = {k: v for k, v in body.items() if k != "arguments"}
         if any(type(result.get(k)) is not type(v) or result[k] != v for k, v in public.items()):
+            raise GatewayError("Invalid action grant response")
+        if effect_units is not None:
+            echo = result.get("effect_units")
+            if (type(echo) is not dict or set(echo) != set(effect_units)
+                    or any(type(echo[k]) is not int or echo[k] != effect_units[k] for k in effect_units)):
+                raise GatewayError("Invalid action grant response")
+        elif result.get("effect_units") is not None:
             raise GatewayError("Invalid action grant response")
         if intent_id is None and result.get("intent_id") is not None:
             raise GatewayError("Invalid action grant response")

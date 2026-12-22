@@ -26,6 +26,7 @@ class ActionGrant(Action):
     expires_at: int
     max_calls: int = Field(ge=1, le=1000)
     intent_id: str | None = Field(default=None, pattern=IDENT)
+    effect_units: dict[str, int] | None = None
     units_per_call: int = Field(default=1, ge=1, le=1_000_000)
 
 
@@ -41,7 +42,7 @@ class Review(BaseModel):
     run_id: str = Field(pattern=IDENT)
     tool: str = Field(pattern=TOOL, max_length=128)
     arguments: dict
-    generation: int = Field(ge=1, le=2**53-1)
+    generation: int = Field(ge=0, le=2**53-1)
     used_calls: int = Field(ge=0, lt=1000)
 
 
@@ -79,18 +80,31 @@ class Handler:
     effect: str
     token: str = field(repr=False)
     unit_field: str | None = None
+    effect_fields: dict[str, str] | None = None
 
     def public(self):
         visible = {"name": self.name, "version": self.version, "effect": self.effect, "url": self.url}
         if self.unit_field is not None:
             visible["unit_field"] = self.unit_field
+        if self.effect_fields is not None:
+            visible["effect_fields"] = self.effect_fields.copy()
         return visible
 
-    def verify_units(self, args, declared):
-        if self.unit_field is None:
-            return
-        items = args.get(self.unit_field)
-        if (type(items) is not list or not items or len(items) != declared
+    def verify_units(self, args, declared, effect_units=None):
+        if self.effect_fields is not None:
+            if (type(effect_units) is not dict or effect_units.keys() != self.effect_fields.keys()
+                    or effect_units[self.effect] != declared):
+                raise HTTPException(422, "invalid_unit_count")
+            for effect, name in self.effect_fields.items():
+                self._check_items(args.get(name), effect_units[effect])
+        elif effect_units is not None:
+            raise HTTPException(422, "invalid_unit_count")
+        elif self.unit_field is not None:
+            self._check_items(args.get(self.unit_field), declared)
+
+    @staticmethod
+    def _check_items(items, declared):
+        if (type(declared) is not int or type(items) is not list or not items or len(items) != declared
                 or any(type(item) is not int and (type(item) is not str or not item.strip()) for item in items)):
             raise HTTPException(422, "invalid_unit_count")
 
@@ -103,6 +117,8 @@ class Handler:
         payload = [self.name, self.version, self.effect, self.url, args]
         if self.unit_field is not None:
             payload.append({"unit_field": self.unit_field})
+        if self.effect_fields is not None:
+            payload.append({"effect_fields": self.effect_fields})
         canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -154,10 +170,18 @@ def registry(raw):
     entries = {}
     for name, config in tools.items():
         if (not re.fullmatch(TOOL, name) or len(name) > 128 or type(config) is not dict
-                or set(config) - {"unit_field"} != {"url", "effect", "version", "token"}
-                or not all(isinstance(v, str) for v in config.values())):
+                or set(config) - {"unit_field", "effect_fields"} != {"url", "effect", "version", "token"}
+                or not all(isinstance(v, str) for k, v in config.items() if k != "effect_fields")):
             raise RuntimeError("Invalid tool definition")
         target = Handler(name=name, **config)
+        if "effect_fields" in config:
+            fields = target.effect_fields
+            if (target.unit_field is not None or type(fields) is not dict or len(fields) < 2
+                    or not fields.keys() <= {"read", "private_read", "write", "external"}
+                    or target.effect not in fields or target.effect != ("external" if "external" in fields else "write")
+                    or not all(type(v) is str and re.fullmatch(IDENT, v) for v in fields.values())
+                    or len(set(fields.values())) != len(fields)):
+                raise RuntimeError("Invalid compound effect fields")
         url = urlsplit(target.url)
         if (url.scheme != "https" or not url.hostname or url.port not in (None, 443)
                 or url.username is not None or url.password is not None

@@ -34,6 +34,9 @@ def seed(path, count, samples):
         db.execute("BEGIN IMMEDIATE")
         epoch = any(row[1] == "writer_epoch" for row in db.execute("PRAGMA table_info(action_operations)"))
         column, value = (",writer_epoch", f",{getattr(actions, 'WRITER_EPOCH', 1)}") if epoch else ("", "")
+        if any(row[1] == "effect_epoch" for row in db.execute("PRAGMA table_info(action_operations)")):
+            column += ",effect_epoch"
+            value += ",1"
         db.executemany(
             f"""INSERT INTO action_operations
                (operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect{column})
