@@ -31,9 +31,10 @@
 - `GET /healthz`, `GET /readyz`, operator-auth Prometheus `GET /metrics`, `test_a32_prod_ops.py` (probes + exhaustive multi-tenant workspace isolation), `deploy/docker-compose.prod.yml`, `deploy/ci-verify.yml`, `docs/HA_POSTGRES_RFC.md`, `scripts/reproduce_all.sh`, `paper/README.md`. Full suite: **`507 passed in 35.86s`**.
 - Paper commit (`af22d5c`): synced `paper/SEAL_paper.tex` through A32 and generated embedded-SVG `paper/SEAL_paper.pdf` (1.0 MB) via `paper/build_pdf.py`.
 
-## Wave 10 (`A33`) — Pluggable Storage Contract & HA Postgres DDL
-- `backend/storage.py`: runtime-checkable `LedgerBackend` protocol (26 exact public methods), deterministic `workspace_advisory_lock_id` (`pg_advisory_xact_lock` signed int64), canonical `POSTGRES_SCHEMA_SQL` matching `docs/HA_POSTGRES_RFC.md`, and executable `assert_storage_conformance(...)`.
-- `backend/tests/test_a33_storage_contract.py`: verifies `ActionLedger` conforms to `LedgerBackend` and passes the full conformance suite.
+## Wave 10 (`A33–A34`) — Pluggable Storage Contract, Factory & Limitations Matrix
+- `backend/storage.py`: runtime-checkable `LedgerBackend` protocol (26 exact public methods), deterministic `workspace_advisory_lock_id` (`pg_advisory_xact_lock` signed int64), canonical `POSTGRES_SCHEMA_SQL` matching `docs/HA_POSTGRES_RFC.md`, executable `assert_storage_conformance(...)`, and fail-closed `open_ledger(...)` factory (`FB_STORAGE_BACKEND=sqlite|postgres`).
+- `docs/LIMITATIONS_MATRIX.md`: honest 3-tier classification (closed in code `A0–A34`, external infra/pilot/pentest, mathematically irreducible FLP/trust boundaries).
+- `backend/tests/test_a33_storage_contract.py` (3/3) + `backend/tests/test_a34_backend_factory.py` (4/4): **`7 passed`**, total suite **`514` tests**.
 
 ## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)

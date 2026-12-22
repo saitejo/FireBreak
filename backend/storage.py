@@ -254,3 +254,34 @@ def assert_storage_conformance(backend: LedgerBackend, *, denied_exc: type[Excep
     assert snap["policy_epoch"] >= 2
 
     return {"conformance": "pass", "entries_a": ver["entries"], "epoch_a": snap["policy_epoch"]}
+
+
+def open_ledger(
+    path: str,
+    *,
+    backend: str = "sqlite",
+    dsn: str | None = None,
+    **kwargs: Any,
+) -> LedgerBackend:
+    """Factory selecting the configured storage backend (fail-closed on unknown/missing deps)."""
+    choice = (backend or "sqlite").strip().lower()
+    if choice == "sqlite":
+        from backend.actions import ActionLedger
+
+        return ActionLedger(path, **kwargs)
+    if choice == "postgres":
+        if not dsn or not dsn.startswith(("postgres://", "postgresql://")):
+            raise ValueError("postgres backend requires a postgres:// or postgresql:// DSN")
+        try:
+            import psycopg  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "postgres backend requires optional dependency 'psycopg[binary]'; "
+                "see docs/HA_POSTGRES_RFC.md and backend.storage.POSTGRES_SCHEMA_SQL"
+            ) from exc
+        raise NotImplementedError(
+            f"psycopg {getattr(psycopg, '__version__', '')} detected; wire PostgresLedger "
+            "against backend.storage.POSTGRES_SCHEMA_SQL and validate via assert_storage_conformance"
+        )
+    raise ValueError(f"Unsupported FB_STORAGE_BACKEND: {backend!r} (expected 'sqlite' or 'postgres')")
+
