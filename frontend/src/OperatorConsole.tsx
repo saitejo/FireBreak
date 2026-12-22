@@ -90,6 +90,65 @@ type OverviewGrant = {
   proofread_progress?: number;
 };
 
+type RuntimeTelemetry = {
+  tokens_saved?: number;
+  ingress_blocks?: number;
+  taint_blocks?: number;
+  output_redactions?: number;
+  output_blocks?: number;
+  gray_band_rate?: number;
+  total_checks?: number;
+  gray_band_hits?: number;
+};
+
+type RuntimeProposal = {
+  proposal_id: string;
+  profile_id?: string;
+  kind?: string;
+  summary?: string;
+  status?: string;
+  payload?: Record<string, unknown>;
+};
+
+type QuarantinedMemory = {
+  memory_id: string;
+  session_id?: string;
+  run_id?: string;
+  source_channel?: string;
+  policy_epoch?: number;
+  provenance_hash?: string;
+  content?: string;
+  status?: string;
+};
+
+type RedTeamReport = {
+  promoted?: boolean;
+  old_version?: string;
+  new_version?: string;
+  before_recall?: number;
+  after_recall?: number;
+  before_benign_fpr?: number;
+  after_benign_fpr?: number;
+  bypasses_discovered?: number;
+  reason?: string;
+};
+
+type MerkleRootResponse = {
+  workspace?: string;
+  count: number;
+  root: string;
+};
+
+type MerkleProofResponse = {
+  workspace?: string;
+  seq: number;
+  index?: number;
+  count?: number;
+  entry_hash?: string;
+  root?: string;
+  steps?: Array<{ direction?: string; hash?: string } | string>;
+};
+
 type OverviewResponse = {
   workspace?: string;
   actions?: {
@@ -122,6 +181,15 @@ export default function OperatorConsole() {
   const [maxBitsDraft, setMaxBitsDraft] = useState('8');
   const [auditState, setAuditState] = useState<AuditVerifyResponse | null>(null);
   const [spectralState, setSpectralState] = useState<SpectralRiskResponse | null>(null);
+  const [runtimeEnabled, setRuntimeEnabled] = useState<boolean | null>(null);
+  const [telemetry, setTelemetry] = useState<RuntimeTelemetry | null>(null);
+  const [proposals, setProposals] = useState<RuntimeProposal[]>([]);
+  const [memories, setMemories] = useState<QuarantinedMemory[]>([]);
+  const [profileIdDraft, setProfileIdDraft] = useState('default');
+  const [redTeamReport, setRedTeamReport] = useState<RedTeamReport | null>(null);
+  const [merkleRoot, setMerkleRoot] = useState<MerkleRootResponse | null>(null);
+  const [proofSeqDraft, setProofSeqDraft] = useState('1');
+  const [merkleProof, setMerkleProof] = useState<MerkleProofResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('Connect with an operator key to load live A24–A27 state.');
   const [error, setError] = useState('');
@@ -382,6 +450,168 @@ export default function OperatorConsole() {
       setBusy(false);
     }
   }, [headers, runId]);
+
+  const loadRuntimeState = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const [telRes, propRes, memRes] = await Promise.all([
+        fetch('/v1/runtime/telemetry', { headers: headers() }),
+        fetch('/v1/runtime/proposals', { headers: headers() }),
+        fetch('/v1/runtime/memory/quarantine', { headers: headers() }),
+      ]);
+      if (telRes.status === 404 && propRes.status === 404 && memRes.status === 404) {
+        setRuntimeEnabled(false);
+        setTelemetry(null);
+        setProposals([]);
+        setMemories([]);
+        setNotice('Runtime protection routes are disabled on this gateway (FB_RUNTIME_OS is off).');
+        return;
+      }
+      setRuntimeEnabled(true);
+      if (telRes.ok) {
+        setTelemetry(await telRes.json());
+      } else {
+        setTelemetry(null);
+      }
+      if (propRes.ok) {
+        const data: RuntimeProposal[] | { proposals?: RuntimeProposal[] } = await propRes.json();
+        setProposals(Array.isArray(data) ? data : (data.proposals ?? []));
+      } else {
+        setProposals([]);
+      }
+      if (memRes.ok) {
+        const data: QuarantinedMemory[] | { memories?: QuarantinedMemory[] } = await memRes.json();
+        setMemories(Array.isArray(data) ? data : (data.memories ?? []));
+      } else {
+        setMemories([]);
+      }
+      setNotice('Refreshed runtime protection telemetry, proposals, and memory quarantine.');
+    } catch {
+      setRuntimeEnabled(false);
+      setNotice('Runtime protection routes are unavailable. Showing empty fallback state.');
+    } finally {
+      setBusy(false);
+    }
+  }, [headers]);
+
+  const approveProposal = useCallback(async (proposalId: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/runtime/proposals/' + encodeURIComponent(proposalId) + '/approve', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ approver: 'operator' }),
+      });
+      if (res.status === 404) {
+        setRuntimeEnabled(false);
+        setNotice('Runtime protection routes are disabled on this gateway.');
+        return;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      setProposals(current => current.map(p => p.proposal_id === proposalId ? { ...p, status: 'approved' } : p));
+      setNotice('Approved discovery proposal ' + proposalId + '.');
+    } catch (err) {
+      setError('Proposal approval failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers]);
+
+  const promoteMemory = useCallback(async (memoryId: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/runtime/memory/' + encodeURIComponent(memoryId) + '/promote', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ approver: 'operator' }),
+      });
+      if (res.status === 404) {
+        setRuntimeEnabled(false);
+        setNotice('Runtime protection routes are disabled on this gateway.');
+        return;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      setMemories(current => current.map(m => m.memory_id === memoryId ? { ...m, status: 'promoted' } : m));
+      setNotice('Promoted quarantined memory ' + memoryId + '.');
+    } catch (err) {
+      setError('Memory promotion failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers]);
+
+  const runRedTeamTraining = useCallback(async () => {
+    const profile = profileIdDraft.trim() || 'default';
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/runtime/redteam/train', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ profile_id: profile }),
+      });
+      if (res.status === 404) {
+        setRuntimeEnabled(false);
+        setNotice('Runtime protection routes are disabled on this gateway.');
+        return;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: RedTeamReport = await res.json();
+      setRedTeamReport(data);
+      setNotice(
+        data.promoted
+          ? 'Red-team test promoted ' + (data.new_version ?? 'new model') + ' for ' + profile + '.'
+          : 'Red-team test kept current model for ' + profile + '.'
+      );
+    } catch (err) {
+      setRedTeamReport(null);
+      setError('Red-team run failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers, profileIdDraft]);
+
+  const loadMerkleRoot = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/audit/merkle-root', { headers: headers() });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: MerkleRootResponse = await res.json();
+      setMerkleRoot(data);
+      setNotice('Loaded audit Merkle root (' + data.count + ' entries).');
+    } catch (err) {
+      setMerkleRoot(null);
+      setError('Merkle root unavailable: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers]);
+
+  const loadMerkleProof = useCallback(async () => {
+    const seq = Number(proofSeqDraft);
+    if (!Number.isInteger(seq) || seq < 1) {
+      setError('Enter a positive whole number for the audit entry sequence.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/audit/proof/' + seq, { headers: headers() });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: MerkleProofResponse = await res.json();
+      setMerkleProof(data);
+      setNotice('Loaded Merkle inclusion proof for entry #' + seq + '.');
+    } catch (err) {
+      setMerkleProof(null);
+      setError('Merkle proof unavailable for #' + seq + ': ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers, proofSeqDraft]);
 
   const wealth = riskState?.e_process_wealth ?? riskState?.wealth;
   const hardCaps = riskState?.hard_caps ?? {};
@@ -715,6 +945,225 @@ export default function OperatorConsole() {
                 <span>
                   base_r0: {spectralState.base_r0.toFixed(3)} · eff_r0: {spectralState.eff_r0.toFixed(3)} · critical_attenuation: {spectralState.critical_attenuation.toFixed(3)}
                 </span>
+              </div>
+            )}
+          </article>
+
+          {/* 1. Runtime Protection Telemetry */}
+          <article className="console-card console-wide">
+            <header className="console-card-head">
+              <h3>Runtime Protection Telemetry</h3>
+              <div className="console-actions">
+                {runtimeEnabled === false && <span className="status-badge status-superseded">runtime off</span>}
+                <button type="button" className="secondary-button" disabled={busy} onClick={loadRuntimeState}>
+                  Refresh Runtime
+                </button>
+              </div>
+            </header>
+            {runtimeEnabled === false ? (
+              <p className="console-empty">Runtime protection is turned off on this gateway. Enable <code>FB_RUNTIME_OS</code> to view live savings, blocks, and reviews.</p>
+            ) : !telemetry ? (
+              <p className="console-empty">Click Refresh Runtime to load live token savings, blocked prompts, taint blocks, output redactions, and escalation rate.</p>
+            ) : (
+              <div className="console-metrics">
+                <div>
+                  <span>Tokens saved</span>
+                  <strong>{telemetry.tokens_saved ?? 0}</strong>
+                </div>
+                <div>
+                  <span>Input blocks</span>
+                  <strong>{telemetry.ingress_blocks ?? 0}</strong>
+                </div>
+                <div>
+                  <span>Unsafe tool blocks</span>
+                  <strong>{telemetry.taint_blocks ?? 0}</strong>
+                </div>
+                <div>
+                  <span>Output leaks redacted</span>
+                  <strong>{telemetry.output_redactions ?? 0}</strong>
+                </div>
+                <div>
+                  <span>Output leaks blocked</span>
+                  <strong>{telemetry.output_blocks ?? 0}</strong>
+                </div>
+                <div>
+                  <span>Escalation rate</span>
+                  <strong>{typeof telemetry.gray_band_rate === 'number' ? (telemetry.gray_band_rate * 100).toFixed(1) + '%' : '—'}</strong>
+                </div>
+              </div>
+            )}
+          </article>
+
+          {/* 2. Shadow Auto-Discovery Proposals */}
+          <article className="console-card">
+            <header className="console-card-head">
+              <h3>Auto-Discovery Proposals</h3>
+              <span className="console-chip">{proposals.length} items</span>
+            </header>
+            {proposals.length === 0 ? (
+              <p className="console-empty">No pending tool or data-scope proposals. Observed traffic will suggest rules here for review before enforcing them.</p>
+            ) : (
+              <div className="console-list">
+                {proposals.map(proposal => {
+                  const status = proposal.status ?? 'pending';
+                  return (
+                    <div key={proposal.proposal_id} className="console-item">
+                      <div className="console-item-head">
+                        <code>{proposal.proposal_id}</code>
+                        <span className={'status-badge ' + (status === 'approved' ? 'status-active' : 'status-quarantined')}>
+                          {status}
+                        </span>
+                      </div>
+                      <p className="console-empty">{proposal.summary ?? proposal.kind ?? 'Suggested policy update'}</p>
+                      <div className="console-meta">
+                        <span>profile: {proposal.profile_id ?? 'default'} · type: {proposal.kind ?? 'rule'}</span>
+                      </div>
+                      {status !== 'approved' && (
+                        <div className="console-actions" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busy}
+                            onClick={() => approveProposal(proposal.proposal_id)}
+                          >
+                            Approve
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+
+          {/* 3. Memory Quarantine Queue */}
+          <article className="console-card">
+            <header className="console-card-head">
+              <h3>Memory Quarantine Queue</h3>
+              <span className="console-chip">{memories.length} items</span>
+            </header>
+            {memories.length === 0 ? (
+              <p className="console-empty">No quarantined memory entries waiting for review.</p>
+            ) : (
+              <div className="console-list">
+                {memories.map(memory => {
+                  const status = memory.status ?? 'quarantined';
+                  return (
+                    <div key={memory.memory_id} className="console-item">
+                      <div className="console-item-head">
+                        <code>{memory.memory_id}</code>
+                        <span className={'status-badge ' + (status === 'promoted' ? 'status-active' : 'status-quarantined')}>
+                          {status}
+                        </span>
+                      </div>
+                      {memory.content && <p className="console-empty">{memory.content}</p>}
+                      <div className="console-meta">
+                        <span>session: {memory.session_id ?? '—'} · source: {memory.source_channel ?? '—'} · epoch: {memory.policy_epoch ?? '—'}</span>
+                        <span>hash: {shortHash(memory.provenance_hash)}</span>
+                      </div>
+                      {status !== 'promoted' && (
+                        <div className="console-actions" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busy}
+                            onClick={() => promoteMemory(memory.memory_id)}
+                          >
+                            Promote
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+
+          {/* 4. Red-Team Self-Immunization */}
+          <article className="console-card">
+            <header className="console-card-head">
+              <h3>Red-Team Self-Immunization</h3>
+              <span className="console-chip">auto-test</span>
+            </header>
+            <div className="console-run-row">
+              <label>
+                Profile ID
+                <input
+                  value={profileIdDraft}
+                  onChange={e => setProfileIdDraft(e.target.value)}
+                  placeholder="default"
+                />
+              </label>
+              <button type="button" className="primary-button" disabled={busy} onClick={runRedTeamTraining}>
+                Run Red-Team Test
+              </button>
+            </div>
+            {!redTeamReport ? (
+              <p className="console-empty">Run an automated attack test against this profile to find bypasses and check whether a safer update passes review.</p>
+            ) : (
+              <div className="console-item">
+                <div className="console-item-head">
+                  <span className={'status-badge ' + (redTeamReport.promoted ? 'status-active' : 'status-superseded')}>
+                    {redTeamReport.promoted ? 'promoted' : 'kept current'}
+                  </span>
+                  <span className="console-pin">
+                    {redTeamReport.old_version ?? '—'} → {redTeamReport.new_version ?? '—'}
+                  </span>
+                </div>
+                <div className="console-meta">
+                  <span>attack catch rate: {formatNum(redTeamReport.before_recall, 2)} → {formatNum(redTeamReport.after_recall, 2)}</span>
+                  <span>false-alarm rate: {formatNum(redTeamReport.before_benign_fpr, 2)} → {formatNum(redTeamReport.after_benign_fpr, 2)}</span>
+                  <span>bypasses found: {redTeamReport.bypasses_discovered ?? 0}</span>
+                  {redTeamReport.reason && <span>note: {redTeamReport.reason}</span>}
+                </div>
+              </div>
+            )}
+          </article>
+
+          {/* 5. Audit Merkle Proof Verifier */}
+          <article className="console-card">
+            <header className="console-card-head">
+              <h3>Audit Proof Verifier</h3>
+              <span className="console-chip">merkle</span>
+            </header>
+            <div className="console-run-row">
+              <button type="button" className="secondary-button" disabled={busy} onClick={loadMerkleRoot}>
+                Load Audit Root
+              </button>
+              {merkleRoot && (
+                <span className="console-pin" title={merkleRoot.root}>
+                  {merkleRoot.count} entries · {shortHash(merkleRoot.root)}
+                </span>
+              )}
+            </div>
+            <div className="console-run-row">
+              <label>
+                Entry sequence #
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={proofSeqDraft}
+                  onChange={e => setProofSeqDraft(e.target.value)}
+                />
+              </label>
+              <button type="button" className="secondary-button" disabled={busy} onClick={loadMerkleProof}>
+                Verify Entry Proof
+              </button>
+            </div>
+            {merkleProof && (
+              <div className="console-item">
+                <div className="console-item-head">
+                  <code>entry #{merkleProof.seq}</code>
+                  <span className="status-badge status-active">proof loaded</span>
+                </div>
+                <div className="console-meta">
+                  <span>entry hash: {shortHash(merkleProof.entry_hash)}</span>
+                  <span>root hash: {shortHash(merkleProof.root)}</span>
+                  <span>proof steps: {merkleProof.steps?.length ?? 0}</span>
+                </div>
               </div>
             )}
           </article>
