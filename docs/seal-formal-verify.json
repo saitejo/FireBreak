@@ -77,6 +77,16 @@
       "theorem": "T8_endogenous_fatigue_collapse_elimination",
       "states_checked": 24,
       "counterexamples": 0
+    },
+    {
+      "theorem": "T9_pohlhausen_dt_cbf_forward_invariance",
+      "states_checked": 40,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T10_shannon_bit_budget_additivity",
+      "states_checked": 320,
+      "counterexamples": 0
     }
   ]
 }

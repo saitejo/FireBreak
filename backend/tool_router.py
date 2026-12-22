@@ -32,6 +32,7 @@ class ActionGrant(Action):
     compartments: list[str] | None = None
     schema_hash: str | None = None
     arg_constraints: dict[str, dict] | None = None
+    bits_per_call: float | None = None
 
 
 class PolicyRuleCreate(BaseModel):
@@ -50,13 +51,22 @@ class RiskPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tau0: float
     gamma: float
+    mode: str = "power_law"
+    re_low: float = 4.0
+    re_high: float = 12.0
 
 
 class RiskSignal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     score: float
     mu0: float
-    bet: float
+    bet: float = 0.0
+    auto_bet: bool = False
+
+
+class BitBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_bits: float
 
 
 class RiskFatigue(BaseModel):

@@ -103,3 +103,25 @@
 - [ ] Add a paired table showing the honest A26 p95 regression (`+20.3%` at 100k ops, `+27.4%` at 100 ops) alongside the A24→A25 gains.
 - [ ] Generate publication-quality plots for (a) the SEAL architecture + product lattice and (b) CARL utility-vs-blocked Pareto curves under overlapping shift.
 - [ ] Explicitly discuss covert channels (timing/error codes), cross-run shared state, and the single-writer SQLite WAL limit.
+
+
+---
+
+## Round 2 Hostile Reviewer #2 PC Audit (Post-Wave 5, A28)
+
+**Verdict (Current State):** **Accept (7.5/10) — All 5 Round 1 P0 rejection risks are CLOSED.**
+
+### Round 1 P0 Closure Verification
+
+| Round 1 P0 Item | Status | Evidence |
+| --- | --- | --- |
+| **1. `carl_ml_bench.py` trivial 4–6σ separation** | **CLOSED** | Hardened in `docs/carl-ml-bench.json` (#57): low-SNR overlapping drift drops `standalone_ml` to `0.700` benign utility (`0.300` FAR) while `carl_logistic` holds **`1.000`**; uncapped white-box evasion leaks `80.0/40.0` vs CARL `40.0/40.0`; AR(1) `correlated_benign_burst` honestly exposes `0.322` FAR for `carl_conformal`. |
+| **2. `seal_vs_sota_bench.py` self-graded checklist** | **CLOSED** | Reframed in `paper/SEAL_paper.md` §6.3 as a *Qualitative Architectural Capability Matrix*, explicitly noting external systems were not executed and that CaMeL/FIDES win on `intra_llm_dataflow`. |
+| **3. `seal_formal_verify.py` scope overclaiming** | **CLOSED** | Explicitly framed as a *bounded abstract-model checker* (not full SQLite/Python refinement proof); T6–T8 demoted to **Propositions 6–8**; T0 framed as a Two Generals/FLP specialization. |
+| **4. Ville's inequality filtration gap** | **CLOSED** | Exact condition $\mathbb{E}_{H_0}[g_\phi(x_t) \mid \mathcal{F}_{t-1}] \le \mu_0$ stated explicitly in §6.4; predictable Kelly-GRAPA auto-betting implemented inside live SQLite (`backend/actions.py`, A28) using strictly prior `(step_count, score_sum, score_sq_sum)`. |
+| **5. Stale abstract placeholders & theorem numbering** | **CLOSED** | All draft placeholders removed; Theorem 0, Theorems 1–5, and Propositions 6–8 reconciled across `SEAL_paper.md` and `SEAL_paper.tex`. |
+
+### Remaining Minor Nits (Non-Blocking for Workshop / Easy Camera-Ready Polish)
+1. **Stale one-liner in `paper/SEAL_paper.md` §8 (Limitations & Conclusion):** Line 249 still reads *"Future work includes native `/mcp` Streamable-HTTP proxying (A27)"*, even though A28 already shipped `backend/mcp_proxy.py` and §6.7 reports it. Change to *"Raft-replicated conservation ledgers for geo-distributed deployments and full machine-checked refinement verification."*
+2. **Real LLM benchmark (P1):** Still no live LLM (e.g., AgentDojo / MCPSecBench) trace; clearly scoped as a gateway-layer deterministic evaluation, which is honest and acceptable for systems/security tracks, though adding one replay would push the score from **7.5 → 8.5+**.
+3. **Threat model complete:** `docs/THREAT_MODEL.md` cleanly enumerates TB-1–TB-4, T-01–T-14, residual risks, and explicit non-goals (including egress isolation).

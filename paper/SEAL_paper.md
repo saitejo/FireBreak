@@ -219,6 +219,21 @@ To eliminate transition chatter and single-step smash-and-grab spikes near the a
 - **Predictable Kelly-GRAPA Betting ($\mu_0=0.20, \alpha=0.05, T=500$):** Keeps $H_0$ false alarms strictly under Ville's `5%` bound (`fixed_0.5`: `0.56%`, `fixed_0.75`: `2.32%`, `kelly_grapa`: `2.36%`) while slashing Salami units leaked across all drift strengths (`100%` alarm rate): $\delta=0.04$: **`19.11`** vs `40.99`/`29.08`; $\delta=0.08$: **`6.87`** vs `22.92`/`15.94`; $\delta=0.15$: **`4.08`** vs `15.21`/`10.63`; $\delta=0.30$: **`3.93`** vs `11.18`/`7.83`.
 - **McKeithan (1995) Kinetic Proofreading ($p_b=0.95, p_a=0.45$, max 3 retries):** At $N=4$, attack acceptance drops exponentially from `45.36%` (`N=1`) to **`3.80%`** (analytic `4.10%`, **`19.86×` selectivity**), while benign retry completion remains **`99.40%`** (honest trade-off: single-pass benign drop grows `5.06% → 18.54%`, mean steps `1.05 → 4.53`).
 
+### 6.7 A27 (`a4fed4a`) vs. A28 (Live SQLite Pohlhausen BL-CBF + Kelly-GRAPA + Shannon Bit-Budget + Native `/mcp` Proxy)
+
+- **Paired Trace (`experiments/a28_trace.py`, `docs/a28-a27.json` vs `docs/a28-a28.json`):**
+  - `cbf_smash_and_grab`: HTTP `403`, `0` POSTs on both.
+  - `kelly_grapa_salami` (30 stealthy drift steps): A27 `13` allowed / `17` denied → A28 **`8` allowed / `22` denied**.
+  - `bit_budget_covert_channel` (`max_bits=8.0`): A27 `32/32` allowed (**`64.0` bits leaked**) → A28 **`4/32` allowed (`8.0` bits leaked)**.
+- **Writer Fencing (`docs/a28-writer-fencing.json`):** **`12/12` `fenced`** across both startup orders (`before`/`after`).
+- **Bounded Model Check (`docs/seal-formal-verify.json`):** T0–T10 `all_passed: true`, **`total_counterexamples: 0`** (T9=40 states, T10=320 states).
+- **Paired Latency (`docs/a28-contention.json`, `docs/a28-startup.json`, ms):**
+  - 2 children: seq median `0.590 → 0.573` (−3.0%), burst p95 `7.235 → 7.042` (1.03×), reopen `1.460 → 1.567` (+7.4%).
+  - 128 children: seq median `0.719 → 0.763` (+6.0%), burst p95 `9.104 → 9.389` (0.97×), reopen `2.329 → 2.514` (+7.9%).
+  - 100 ops: reopen `1.361 → 1.576` (+15.7%), res median `0.592 → 0.526` (−11.2%), res p95 `0.720 → 0.588` (−18.4%).
+  - 100k ops: reopen `71.097 → 69.246` (−2.6%), res median `0.720 → 0.663` (−7.9%), res p95 `0.976 → 0.840` (−13.9%).
+- **Native `/mcp` Proxy (`backend/mcp_proxy.py`):** Exposes JSON-RPC 2.0 `initialize`, `tools/list`, and `tools/call` routed strictly through `reserve → send → finish` with zero bypass and structured error codes (`-32001` approval_required, `-32002` schema_hash_mismatch, `-32003` policy_epoch_stale/rule_*, `-32004` budget/risk/cbf/bit_budget denied, `-32005` uncertain).
+
 ---
 
 ## 7. Related Work
@@ -231,6 +246,6 @@ To eliminate transition chatter and single-step smash-and-grab spikes near the a
 
 ## 8. Limitations & Conclusion
 
-SEAL deliberately trades multi-region horizontal write sharding for single-file SQLite WAL linearizability, which comfortably serves ~1.5k–1.8k reservations/sec at 100k ledger rows (`0.65 ms` median). It assumes a non-compromised host OS, a trusted backend issuer, and accurate compartment labels on registered handlers (untagged handlers fail closed to global `*`). Future work includes native `/mcp` Streamable-HTTP proxying (A27) and Raft-replicated conservation ledgers for geo-distributed deployments.
+SEAL deliberately trades multi-region horizontal write sharding for single-file SQLite WAL linearizability, which comfortably serves ~1.5k–1.8k reservations/sec at 100k ledger rows (`0.65 ms` median). It assumes a non-compromised host OS, a trusted backend issuer, and accurate compartment labels on registered handlers (untagged handlers fail closed to global `*`). Future work includes live LLM benchmark replay (AgentDojo / MCPSecBench) through `FirebreakMCPAdapter` and Raft-replicated conservation ledgers for geo-distributed deployments.
 
 **Conclusion.** Stateless policy checks cannot stop concurrent races, lost-receipt retries, or silent drift between grant issuance and side-effect execution. By unifying compartment-indexed taint, signed policy epochs, schema pinning, and total predicates inside a single ACID conservation ledger, SEAL delivers provable execution safety with sub-millisecond median overhead.

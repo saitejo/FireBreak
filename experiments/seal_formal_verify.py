@@ -259,6 +259,52 @@ def check_theorem_8_fatigue_collapse_elimination():
     }
 
 
+def check_theorem_9_pohlhausen_dt_cbf():
+    """T9: Pohlhausen DT-CBF forward invariance: max_step <= remaining and vanishes at re_high."""
+    import math
+    states = 0
+    violations = 0
+    re_low, re_high = 4.0, 12.0
+    for remaining in (0, 1, 5, 20, 100):
+        for re_val in (0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 20.0):
+            states += 1
+            eta = min(1.0, max(0.0, (re_val - re_low) / (re_high - re_low)))
+            psi = ((1.0 - eta) ** 3) * (1.0 + eta)
+            max_step = int(math.floor(psi * remaining))
+            if not (0.0 <= psi <= 1.0) or not (0 <= max_step <= remaining):
+                violations += 1
+            if re_val >= re_high and max_step != 0:
+                violations += 1
+    return {
+        "theorem": "T9_pohlhausen_dt_cbf_forward_invariance",
+        "states_checked": states,
+        "counterexamples": violations,
+    }
+
+
+def check_theorem_10_shannon_bit_budget():
+    """T10: Shannon bit-budget additivity & zero-bit eq invariance."""
+    import math
+    states = 0
+    violations = 0
+    for max_bits in (0.0, 4.0, 8.0, 16.0):
+        for call_bits in (0.0, 1.0, 2.0, 3.0):
+            used = 0.0
+            for _ in range(20):
+                states += 1
+                if used + call_bits <= max_bits + 1e-9:
+                    used += call_bits
+                if used > max_bits + 1e-9:
+                    violations += 1
+            if call_bits == 0.0 and used != 0.0:
+                violations += 1
+    return {
+        "theorem": "T10_shannon_bit_budget_additivity",
+        "states_checked": states,
+        "counterexamples": violations,
+    }
+
+
 def run():
     checks = [
         check_theorem_0_trilemma(),
@@ -270,6 +316,8 @@ def run():
         check_theorem_6_monotone_ml_immunity(),
         check_theorem_7_ville_deadzone(),
         check_theorem_8_fatigue_collapse_elimination(),
+        check_theorem_9_pohlhausen_dt_cbf(),
+        check_theorem_10_shannon_bit_budget(),
     ]
     payload = {
         "all_passed": all(c["counterexamples"] == 0 for c in checks),

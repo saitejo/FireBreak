@@ -406,3 +406,47 @@ In the [writer upgrade check](docs/carl-writer-fencing.json) against frozen A26 
 | 100,000 ops | Reservation median / p95 | 0.660 / 0.761 ms | 0.731 / 0.850 ms | +10.7% / +11.6% |
 
 **Rollback / downgrade constraints.** Do not downgrade an A27 volume to A26 or earlier; older binaries ignore `action_risk_state` and are fenced on write. Drain all A26 writers before upgrading. Note the +10.7% reservation median overhead at 100k ops (slightly above 10%) due to the added `action_risk_state` lookup and `carl_fence` trigger.
+
+## A28 premeasurement contract · Pohlhausen BL-CBF, Kelly-GRAPA auto-betting & Shannon bit-budget
+
+Freeze A27 (`a4fed4a`). Compare identical synthetic smash-and-grab, stealthy Salami drift, and covert-channel bit-exfiltration traces against A27 (power-law attenuation only, manual fixed bet, no Shannon bit-budget). A28 extends `action_risk_state` with:
+1. **Pohlhausen Fluid Boundary-Layer DT-CBF + Schmitt-Trigger Hysteresis** (`mode='pohlhausen_bl_cbf'`, `re_low`, `re_high`, `in_boundary`), enforcing `units <= floor(psi * (hard_cap - used))` inside `BEGIN IMMEDIATE` (deny `cbf_step_barrier` 403).
+2. **Predictable Kelly-GRAPA Auto-Betting** (`auto_bet=True` on `/v1/runs/{run_id}/risk-signal`), computing $\lambda_t^*$ strictly from prior `(step_count, score_sum, score_sq_sum)` before updating stats.
+3. **Runtime Shannon Covert-Channel Bit-Budget** (`POST /v1/runs/{run_id}/bit-budget`, `max_bits`, `bits_used`, `bits_per_call`), denying `bit_budget_exceeded` (403) when `bits_used + call_bits > max_bits + 1e-9`.
+4. **Writer fencing (`a28_fence`)**: column and trigger blocking archived A27 writers.
+
+Measure:
+- `experiments/a28_trace.py`: paired A27-vs-A28 traces for smash-and-grab spike (`cbf_step_barrier`), Kelly-GRAPA auto-betting on stealthy Salami drift, and 64-bit covert-channel exfiltration capped at `8.0` bits (`bit_budget_exceeded`).
+- `experiments/seal_formal_verify.py`: extended with **T9** (Pohlhausen DT-CBF Forward Invariance) and **T10** (Shannon Bit-Budget Additivity & Zero-Bit `eq` Invariance).
+- `paired_contention.py` (seeds 42–44), `startup_pair.py` (seeds 42–46), and `writer_upgrade.py .venv/firebreak-eval/a27`.
+
+Require zero admissions exceeding `max_bits` or `psi * remaining`, 12/12 blocked archived A27 writer attempts, and honest reporting of latency and reopen regressions.
+
+**A28 versus A27 (`a4fed4a`).** Retain on `work_best`. A28 adds Pohlhausen quartic BL-CBF with Schmitt-Trigger hysteresis (`cbf_step_barrier`), predictable Kelly-GRAPA auto-betting (`auto_bet=True`), runtime Shannon covert-channel bit-budget accounting (`bit_budget_exceeded`), and `a28_fence` writer fencing.
+
+| A28 trace (`experiments/a28_trace.py`) | A27 ([raw](docs/a28-a27.json)) | A28 ([raw](docs/a28-a28.json)) |
+| --- | --- | --- |
+| `cbf_smash_and_grab` (high wealth, batch=10) | HTTP 403, 0 POSTs | HTTP 403, 0 POSTs |
+| `kelly_grapa_salami` (30 stealthy drift steps) | 13 allowed, 17 denied | 8 allowed, 22 denied |
+| `bit_budget_covert_channel` (`max_bits=8.0`) | 32/32 allowed (**64.0 bits leaked**) | 4/32 allowed (**8.0 bits leaked**) |
+
+In the [writer upgrade check](docs/a28-writer-fencing.json) against frozen A27 (`a4fed4a`), **12/12** attempts across both startup orders (`before`/`after`) and all six scenarios were `fenced` (`IntegrityError: obsolete_writer`).
+
+[Formal model checker](docs/seal-formal-verify.json) (`experiments/seal_formal_verify.py`) passed **T0–T10** with **`total_counterexamples: 0`** (including T9: 40 states, T10: 320 states).
+
+[Paired contention](docs/a28-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/a28-startup.json) (seeds 42–46, 25 samples, ms):
+
+| Workload | Metric | A27 | A28 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.590 ms | 0.573 ms | −3.0% |
+| 2 children | Burst p95 | 7.235 ms | 7.042 ms | 1.03× |
+| 2 children | Reopen median | 1.460 ms | 1.567 ms | +7.4% |
+| 128 children | Sequential median | 0.719 ms | 0.763 ms | +6.0% |
+| 128 children | Burst p95 | 9.104 ms | 9.389 ms | 0.97× |
+| 128 children | Reopen median | 2.329 ms | 2.514 ms | +7.9% |
+| 100 ops | Reopen median | 1.361 ms | 1.576 ms | +15.7% |
+| 100 ops | Reservation median / p95 | 0.592 / 0.720 ms | 0.526 / 0.588 ms | −11.2% / −18.4% |
+| 100,000 ops | Reopen median | 71.097 ms | 69.246 ms | −2.6% |
+| 100,000 ops | Reservation median / p95 | 0.720 / 0.976 ms | 0.663 / 0.840 ms | −7.9% / −13.9% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A28 volume to A27 or earlier; older binaries ignore `mode`, `in_boundary`, `max_bits`, and `bits_used` and are fenced on write. Drain all A27 writers before upgrading. Note the +15.7% reopen overhead at 100 ops and +7.4%–7.9% linked-run reopen overhead (100k-op reopen and reservation medians were within noise/slightly faster on this run).

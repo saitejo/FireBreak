@@ -230,11 +230,20 @@ class PolicyOperatorClient(_Client):
     def bump_policy_epoch(self):
         return self._post("/v1/policy/epoch/bump", {})
 
-    def set_risk_policy(self, run_id, *, tau0, gamma):
-        return self._post(f"/v1/runs/{_identifier(run_id)}/risk-policy", {"tau0": tau0, "gamma": gamma})
+    def set_risk_policy(self, run_id, *, tau0, gamma, mode="power_law", re_low=4.0, re_high=12.0):
+        return self._post(
+            f"/v1/runs/{_identifier(run_id)}/risk-policy",
+            {"tau0": tau0, "gamma": gamma, "mode": mode, "re_low": re_low, "re_high": re_high},
+        )
 
-    def record_risk_signal(self, run_id, *, score, mu0, bet):
-        return self._post(f"/v1/runs/{_identifier(run_id)}/risk-signal", {"score": score, "mu0": mu0, "bet": bet})
+    def record_risk_signal(self, run_id, *, score, mu0, bet=0.0, auto_bet=False):
+        return self._post(
+            f"/v1/runs/{_identifier(run_id)}/risk-signal",
+            {"score": score, "mu0": mu0, "bet": bet, "auto_bet": auto_bet},
+        )
+
+    def set_bit_budget(self, run_id, *, max_bits):
+        return self._post(f"/v1/runs/{_identifier(run_id)}/bit-budget", {"max_bits": max_bits})
 
     def set_fatigue(self, run_id, *, fatigue):
         return self._post(f"/v1/runs/{_identifier(run_id)}/fatigue", {"fatigue": fatigue})

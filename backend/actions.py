@@ -104,6 +104,29 @@ def _compute_attenuation(wealth, tau0, gamma, fatigue):
     return max(0.0, min(1.0, att))
 
 
+def _compute_grant_bits(arg_constraints, explicit_bits=None):
+    if explicit_bits is not None:
+        b = _finite_float(explicit_bits, "invalid_risk_input")
+        if b < 0.0 or b > 1024.0:
+            raise Denied("invalid_risk_input")
+        return b
+    if not arg_constraints:
+        return 0.0
+    total = 0.0
+    for rules in arg_constraints.values():
+        if "eq" in rules:
+            continue
+        if "in" in rules:
+            m = len(rules["in"])
+            if m > 1:
+                total += math.log2(m)
+        elif "gte" in rules and "lte" in rules:
+            span = rules["lte"] - rules["gte"] + 1
+            if span > 1:
+                total += math.log2(span)
+    return total
+
+
 def _check_arg_constraints(constraints, arguments):
     if constraints is None:
         return
@@ -217,6 +240,15 @@ CREATE TABLE IF NOT EXISTS action_risk_state (
  gamma REAL NOT NULL DEFAULT 1.0,
  fatigue REAL NOT NULL DEFAULT 0.0,
  updated_at INTEGER NOT NULL,
+ mode TEXT NOT NULL DEFAULT 'power_law',
+ re_low REAL NOT NULL DEFAULT 4.0,
+ re_high REAL NOT NULL DEFAULT 12.0,
+ in_boundary INTEGER NOT NULL DEFAULT 0,
+ step_count INTEGER NOT NULL DEFAULT 0,
+ score_sum REAL NOT NULL DEFAULT 0.0,
+ score_sq_sum REAL NOT NULL DEFAULT 0.0,
+ max_bits REAL,
+ bits_used REAL NOT NULL DEFAULT 0.0,
  PRIMARY KEY(workspace, run_id)
 );
 CREATE TABLE IF NOT EXISTS action_grants (
@@ -425,6 +457,14 @@ def _install_writer_fence(db):
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
                       END""")
+        if "a28_fence" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN a28_fence INTEGER")
+        _ensure_trigger(db, f"a28_fence_{table}_v1",
+                        f"""CREATE TRIGGER a28_fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.a28_fence IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
         _ensure_trigger(db, f"fence_{table}_v1",
@@ -540,6 +580,22 @@ def _install_policy_epochs(db, signing_key):
         db.execute("ALTER TABLE action_grants ADD COLUMN schema_hash TEXT")
     if "arg_constraints" not in grant_cols:
         db.execute("ALTER TABLE action_grants ADD COLUMN arg_constraints TEXT")
+    if "bits_per_call" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN bits_per_call REAL")
+    risk_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_risk_state)")}
+    for col, spec in (
+        ("mode", "TEXT NOT NULL DEFAULT 'power_law'"),
+        ("re_low", "REAL NOT NULL DEFAULT 4.0"),
+        ("re_high", "REAL NOT NULL DEFAULT 12.0"),
+        ("in_boundary", "INTEGER NOT NULL DEFAULT 0"),
+        ("step_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("score_sum", "REAL NOT NULL DEFAULT 0.0"),
+        ("score_sq_sum", "REAL NOT NULL DEFAULT 0.0"),
+        ("max_bits", "REAL"),
+        ("bits_used", "REAL NOT NULL DEFAULT 0.0"),
+    ):
+        if col not in risk_cols:
+            db.execute(f"ALTER TABLE action_risk_state ADD COLUMN {col} {spec}")
     # Fail-closed startup verification of epochs and rule signatures/lineage.
     bad_epoch = db.execute("SELECT 1 FROM policy_epochs WHERE typeof(epoch)!='integer' OR epoch<1 LIMIT 1").fetchone()
     if bad_epoch:
@@ -689,7 +745,7 @@ class ActionLedger:
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None,
                policy_epoch=None, rule_ids=None, gate_decision=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,?,?,?)",
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,1,?,?,?)",
             (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH,
              policy_epoch, rule_ids, gate_decision),
         )
@@ -787,13 +843,37 @@ class ActionLedger:
                            (workspace, root["run_id"], workspace, root["run_id"], effect)).fetchone()[0]
         if total + units > root[effect]:
             raise Denied("run_limit")
-        risk = db.execute("SELECT wealth,tau0,gamma,fatigue FROM action_risk_state WHERE workspace=? AND run_id=?",
-                          (workspace, root["run_id"])).fetchone()
+        risk = db.execute(
+            "SELECT wealth,tau0,gamma,fatigue,mode,re_low,re_high,in_boundary FROM action_risk_state WHERE workspace=? AND run_id=?",
+            (workspace, root["run_id"]),
+        ).fetchone()
         if risk is not None:
-            att = _compute_attenuation(risk[0], risk[1], risk[2], risk[3])
+            wealth, tau0, gamma, fatigue, mode, re_low, re_high, in_boundary = risk
+            att = _compute_attenuation(wealth, tau0, gamma, fatigue)
             eff_cap = int(math.floor(root[effect] * att))
             if total + units > eff_cap:
                 raise Denied("risk_attenuated_cap")
+            if mode == "pohlhausen_bl_cbf":
+                hard_cap = root[effect]
+                headroom_frac = max(0.05, (hard_cap - total) / max(1.0, hard_cap))
+                mu_eff = max(0.05, (1.0 - fatigue) * headroom_frac)
+                re_val = math.log(max(1.0, wealth)) * max(1.0, units) / mu_eff
+                new_in_boundary = in_boundary
+                if re_val >= re_low:
+                    new_in_boundary = 1
+                elif re_val < 0.6 * re_low:
+                    new_in_boundary = 0
+                if new_in_boundary != in_boundary:
+                    db.execute(
+                        "UPDATE action_risk_state SET in_boundary=?, updated_at=? WHERE workspace=? AND run_id=?",
+                        (new_in_boundary, int(time.time()), workspace, root["run_id"]),
+                    )
+                if new_in_boundary == 1 or re_val >= re_low:
+                    eta = min(1.0, max(0.0, (re_val - re_low) / max(1e-6, re_high - re_low)))
+                    psi = ((1.0 - eta) ** 3) * (1.0 + eta)
+                    max_step = int(math.floor(psi * (hard_cap - total)))
+                    if units > max_step:
+                        raise Denied("cbf_step_barrier")
 
     def _risk_root(self, db, workspace, run_id):
         _id(run_id)
@@ -807,9 +887,17 @@ class ActionLedger:
         return root
 
     def _risk_snapshot(self, db, workspace, run_id, root):
-        row = db.execute("SELECT wealth,tau0,gamma,fatigue FROM action_risk_state WHERE workspace=? AND run_id=?",
-                         (workspace, root["run_id"])).fetchone()
-        wealth, tau0, gamma, fatigue = (row[0], row[1], row[2], row[3]) if row else (1.0, 20.0, 1.0, 0.0)
+        row = db.execute(
+            """SELECT wealth,tau0,gamma,fatigue,mode,re_low,re_high,in_boundary,step_count,max_bits,bits_used
+               FROM action_risk_state WHERE workspace=? AND run_id=?""",
+            (workspace, root["run_id"]),
+        ).fetchone()
+        if row:
+            wealth, tau0, gamma, fatigue, mode, re_low, re_high, in_boundary, step_count, max_bits, bits_used = row
+        else:
+            wealth, tau0, gamma, fatigue, mode, re_low, re_high, in_boundary, step_count, max_bits, bits_used = (
+                1.0, 20.0, 1.0, 0.0, "power_law", 4.0, 12.0, 0, 0, None, 0.0
+            )
         att = _compute_attenuation(wealth, tau0, gamma, fatigue)
         hard_caps = {e: root[e] for e in EFFECTS}
         effective_caps = {e: int(math.floor(root[e] * att)) for e in EFFECTS}
@@ -823,53 +911,97 @@ class ActionLedger:
             "attenuation": att,
             "hard_caps": hard_caps,
             "effective_caps": effective_caps,
+            "mode": mode,
+            "re_low": re_low,
+            "re_high": re_high,
+            "in_boundary": bool(in_boundary),
+            "step_count": step_count,
+            "max_bits": max_bits,
+            "bits_used": bits_used,
         }
 
-    def set_risk_policy(self, workspace, run_id, *, tau0, gamma):
+    def set_risk_policy(self, workspace, run_id, *, tau0, gamma, mode="power_law", re_low=4.0, re_high=12.0):
         t0 = _finite_float(tau0)
         g = _finite_float(gamma)
-        if t0 < 1.0 or not (0.0 < g <= 10.0):
+        rl = _finite_float(re_low)
+        rh = _finite_float(re_high)
+        if t0 < 1.0 or not (0.0 < g <= 10.0) or mode not in ("power_law", "pohlhausen_bl_cbf") or not (0.0 < rl < rh):
             raise Denied("invalid_risk_input")
         with self._transaction(workspace, "risk_policy") as db:
             root = self._risk_root(db, workspace, run_id)
             now = int(time.time())
             db.execute(
-                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at)
-                   VALUES(?,?,1.0,?,?,0.0,?)
-                   ON CONFLICT(workspace,run_id) DO UPDATE SET tau0=?, gamma=?, updated_at=?""",
-                (workspace, root["run_id"], t0, g, now, t0, g, now),
+                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at,mode,re_low,re_high)
+                   VALUES(?,?,1.0,?,?,0.0,?,?,?,?)
+                   ON CONFLICT(workspace,run_id) DO UPDATE SET tau0=?, gamma=?, mode=?, re_low=?, re_high=?, updated_at=?""",
+                (workspace, root["run_id"], t0, g, now, mode, rl, rh, t0, g, mode, rl, rh, now),
             )
             snap = self._risk_snapshot(db, workspace, run_id, root)
-            self._event(db, workspace, "risk_policy_updated", run_id=root["run_id"], gate_decision=f"att={snap['attenuation']:.6f}")
+            self._event(db, workspace, "risk_policy_updated", run_id=root["run_id"], gate_decision=f"mode={mode},att={snap['attenuation']:.6f}")
             return snap
 
-    def record_risk_signal(self, workspace, run_id, *, score, mu0, bet):
+    def record_risk_signal(self, workspace, run_id, *, score, mu0, bet=0.0, auto_bet=False):
         s = _finite_float(score)
         m = _finite_float(mu0)
-        b = _finite_float(bet)
-        if not (0.0 <= s <= 1.0) or not (0.0 < m < 1.0) or b < 0.0:
-            raise Denied("invalid_risk_input")
-        factor = 1.0 + b * (s - m)
-        if not math.isfinite(factor) or factor <= 0.0:
+        if not (0.0 <= s <= 1.0) or not (0.0 < m < 1.0):
             raise Denied("invalid_risk_input")
         with self._transaction(workspace, "risk_signal") as db:
             root = self._risk_root(db, workspace, run_id)
             now = int(time.time())
-            row = db.execute("SELECT wealth FROM action_risk_state WHERE workspace=? AND run_id=?",
-                             (workspace, root["run_id"])).fetchone()
-            old_wealth = row[0] if row else 1.0
+            row = db.execute(
+                "SELECT wealth,step_count,score_sum,score_sq_sum FROM action_risk_state WHERE workspace=? AND run_id=?",
+                (workspace, root["run_id"]),
+            ).fetchone()
+            old_wealth, step_count, score_sum, score_sq_sum = row if row else (1.0, 0, 0.0, 0.0)
+            if auto_bet:
+                # Strictly predictable Kelly-GRAPA bet computed from PRIOR observations only.
+                if step_count > 0:
+                    mu_hat = score_sum / step_count
+                    var_hat = max(1e-4, score_sq_sum / step_count - mu_hat ** 2)
+                else:
+                    mu_hat = m
+                    var_hat = 0.05
+                raw_lam = (mu_hat - m) / (var_hat + (mu_hat - m) ** 2 + 1e-4)
+                b = min(0.9 / max(m, 1.0 - m), max(0.0, raw_lam))
+                factor = max(1e-6, 1.0 + b * (s - m))
+            else:
+                b = _finite_float(bet)
+                if b < 0.0:
+                    raise Denied("invalid_risk_input")
+                factor = 1.0 + b * (s - m)
+                if not math.isfinite(factor) or factor <= 0.0:
+                    raise Denied("invalid_risk_input")
             new_wealth = max(1e-9, old_wealth * factor)
             if not math.isfinite(new_wealth):
                 raise Denied("invalid_risk_input")
             db.execute(
-                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at)
-                   VALUES(?,?,?,20.0,1.0,0.0,?)
-                   ON CONFLICT(workspace,run_id) DO UPDATE SET wealth=?, updated_at=?""",
-                (workspace, root["run_id"], new_wealth, now, new_wealth, now),
+                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at,step_count,score_sum,score_sq_sum)
+                   VALUES(?,?,?,20.0,1.0,0.0,?,1,?,?)
+                   ON CONFLICT(workspace,run_id) DO UPDATE SET wealth=?, updated_at=?,
+                     step_count=step_count+1, score_sum=score_sum+?, score_sq_sum=score_sq_sum+?""",
+                (workspace, root["run_id"], new_wealth, now, s, s * s, new_wealth, now, s, s * s),
             )
             snap = self._risk_snapshot(db, workspace, run_id, root)
             self._event(db, workspace, "risk_signal_recorded", run_id=root["run_id"],
-                        gate_decision=f"w={new_wealth:.6f},f={snap['fatigue']:.4f},att={snap['attenuation']:.6f}")
+                        gate_decision=f"w={new_wealth:.6f},f={snap['fatigue']:.4f},att={snap['attenuation']:.6f},auto={int(bool(auto_bet))}")
+            return snap
+
+    def set_bit_budget(self, workspace, run_id, *, max_bits):
+        mb = _finite_float(max_bits)
+        if mb < 0.0:
+            raise Denied("invalid_risk_input")
+        with self._transaction(workspace, "bit_budget") as db:
+            root = self._risk_root(db, workspace, run_id)
+            now = int(time.time())
+            db.execute(
+                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at,max_bits)
+                   VALUES(?,?,1.0,20.0,1.0,0.0,?,?)
+                   ON CONFLICT(workspace,run_id) DO UPDATE SET max_bits=?, updated_at=?""",
+                (workspace, root["run_id"], now, mb, mb, now),
+            )
+            snap = self._risk_snapshot(db, workspace, run_id, root)
+            self._event(db, workspace, "bit_budget_updated", run_id=root["run_id"],
+                        gate_decision=f"max_bits={mb:.4f}")
             return snap
 
     def set_fatigue(self, workspace, run_id, *, fatigue):
@@ -1145,7 +1277,7 @@ class ActionLedger:
 
     def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1,
               *, require_budget=False, intent_id=None, effect=None, effect_units=None, rule_ids=None,
-              compartments=None, schema_hash=None, arg_constraints=None):
+              compartments=None, schema_hash=None, arg_constraints=None, bits_per_call=None):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -1195,16 +1327,17 @@ class ActionLedger:
             encoded_compartments = json.dumps(norm_compartments, separators=(",", ":")) if norm_compartments is not None else None
             valid_schema_hash = _validate_schema_hash(schema_hash)
             encoded_constraints = _validate_arg_constraints(arg_constraints)
+            call_bits = _compute_grant_bits(arg_constraints, bits_per_call) if (bits_per_call is not None or arg_constraints is not None) else None
             epoch = self._current_epoch(db, workspace)
             self._require_unused(db, workspace, intent_id)
             now = int(time.time())
             if expires_at <= now:
                 raise Denied("grant_expired")
             db.execute(
-                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids,compartments,schema_hash,arg_constraints) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids,compartments,schema_hash,arg_constraints,bits_per_call) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now, units_per_call,
                  intent_id, effect if intent_id is not None else None, encoded, epoch, encoded_rules,
-                 encoded_compartments, valid_schema_hash, encoded_constraints),
+                 encoded_compartments, valid_schema_hash, encoded_constraints, call_bits),
             )
             self._event(db, workspace, "grant_issued", grant_id=grant_id, policy_epoch=epoch,
                         rule_ids=encoded_rules, gate_decision="issued")
@@ -1334,6 +1467,14 @@ class ActionLedger:
                 raise Denied("schema_hash_mismatch")
             if grant["arg_constraints"] is not None:
                 _check_arg_constraints(json.loads(grant["arg_constraints"]), arguments)
+            # Runtime Shannon covert-channel bit-budget enforcement on root family run.
+            budget_row = self._budget(db, workspace, run_id)
+            risk_root_id = (budget_row and budget_row["parent_run_id"]) or run_id
+            bit_row = db.execute("SELECT max_bits, bits_used FROM action_risk_state WHERE workspace=? AND run_id=?",
+                                 (workspace, risk_root_id)).fetchone()
+            call_bits = grant["bits_per_call"] or 0.0
+            if bit_row is not None and bit_row[0] is not None and bit_row[1] + call_bits > bit_row[0] + 1e-9:
+                raise Denied("bit_budget_exceeded")
             grant_comps = json.loads(grant["compartments"]) if grant["compartments"] is not None else None
             vector = json.loads(grant["effect_units"]) if grant["effect_units"] is not None else None
             if vector is None:
@@ -1361,10 +1502,15 @@ class ActionLedger:
                         raise Denied("policy_epoch_stale")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
                  WRITER_EPOCH, intent, grant["effect_units"]),
             )
+            if bit_row is not None and call_bits > 0.0:
+                db.execute(
+                    "UPDATE action_risk_state SET bits_used=bits_used+?, updated_at=? WHERE workspace=? AND run_id=?",
+                    (call_bits, now, workspace, risk_root_id),
+                )
             if effect == "private_read" or (vector and "private_read" in vector):
                 self._record_compartment_taint(db, workspace, run_id, grant_comps)
             db.execute(

@@ -17,7 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actions import ActionLedger
-from backend.tool_router import ActionGrant, Invocation, PolicyRuleCreate, Recovery, Review, RiskFatigue, RiskPolicy, RiskSignal, registry, unique
+from backend.mcp_proxy import create_mcp_router
+from backend.tool_router import ActionGrant, BitBudget, Invocation, PolicyRuleCreate, Recovery, Review, RiskFatigue, RiskPolicy, RiskSignal, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -342,11 +343,21 @@ def create_app(env=None, *, transport=None):
 
         @app.post("/v1/runs/{run_id}/risk-policy", dependencies=[Depends(reviewer)])
         def set_risk_policy(run_id: Identifier, body: RiskPolicy):
-            return app.state.actions.set_risk_policy(workspace, run_id, tau0=body.tau0, gamma=body.gamma)
+            return app.state.actions.set_risk_policy(
+                workspace, run_id, tau0=body.tau0, gamma=body.gamma,
+                mode=body.mode, re_low=body.re_low, re_high=body.re_high,
+            )
 
         @app.post("/v1/runs/{run_id}/risk-signal", dependencies=[Depends(reviewer)])
         def record_risk_signal(run_id: Identifier, body: RiskSignal):
-            return app.state.actions.record_risk_signal(workspace, run_id, score=body.score, mu0=body.mu0, bet=body.bet)
+            return app.state.actions.record_risk_signal(
+                workspace, run_id, score=body.score, mu0=body.mu0,
+                bet=body.bet, auto_bet=body.auto_bet,
+            )
+
+        @app.post("/v1/runs/{run_id}/bit-budget", dependencies=[Depends(reviewer)])
+        def set_bit_budget(run_id: Identifier, body: BitBudget):
+            return app.state.actions.set_bit_budget(workspace, run_id, max_bits=body.max_bits)
 
         @app.post("/v1/runs/{run_id}/fatigue", dependencies=[Depends(reviewer)])
         def set_fatigue(run_id: Identifier, body: RiskFatigue):
@@ -437,6 +448,8 @@ def create_app(env=None, *, transport=None):
                 return final  # Receipt only. A concurrent lookup already proved completion.
             return {"operation_id": op, "fresh": True, "status": status,
                     **({"result": result} if result is not None else {})}
+
+        app.include_router(create_mcp_router(workspace=workspace, tools=tools, worker=worker, transport=transport))
 
     if not key:
         return app

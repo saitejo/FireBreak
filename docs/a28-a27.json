@@ -1,0 +1,18 @@
+{
+  "a28_support": false,
+  "cbf_smash_and_grab": {
+    "status": 403,
+    "posts": 0
+  },
+  "kelly_grapa_salami": {
+    "allowed": 13,
+    "denied": 17,
+    "posts": 13
+  },
+  "bit_budget_covert_channel": {
+    "allowed": 32,
+    "bits_leaked": 64.0,
+    "max_bits": 8.0,
+    "posts": 32
+  }
+}

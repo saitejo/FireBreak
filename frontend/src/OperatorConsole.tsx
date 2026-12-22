@@ -20,6 +20,8 @@ type PolicyRulesResponse = {
   rules?: PolicyRule[];
 };
 
+type RiskMode = 'power_law' | 'pohlhausen_bl_cbf';
+
 type RiskState = {
   run_id: string;
   wealth?: number;
@@ -30,6 +32,13 @@ type RiskState = {
   effective_caps?: Record<string, number>;
   tau0?: number;
   gamma?: number;
+  mode?: RiskMode;
+  re_low?: number;
+  re_high?: number;
+  in_boundary?: number | boolean;
+  step_count?: number;
+  max_bits?: number | null;
+  bits_used?: number;
 };
 
 type OverviewTool = {
@@ -82,6 +91,8 @@ export default function OperatorConsole() {
   const [grants, setGrants] = useState<OverviewGrant[]>([]);
   const [riskState, setRiskState] = useState<RiskState | null>(null);
   const [fatigueDraft, setFatigueDraft] = useState(0);
+  const [modeDraft, setModeDraft] = useState<RiskMode>('power_law');
+  const [maxBitsDraft, setMaxBitsDraft] = useState('8');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('Connect with an operator key to load live A24–A27 state.');
   const [error, setError] = useState('');
@@ -183,7 +194,9 @@ export default function OperatorConsole() {
       const data: RiskState = await res.json();
       setRiskState(data);
       if (typeof data.fatigue === 'number') setFatigueDraft(data.fatigue);
-      setNotice('Loaded A27 CARL risk state for run ' + trimmed + '.');
+      if (data.mode === 'power_law' || data.mode === 'pohlhausen_bl_cbf') setModeDraft(data.mode);
+      if (typeof data.max_bits === 'number') setMaxBitsDraft(String(data.max_bits));
+      setNotice('Loaded A27/A28 CARL risk state for run ' + trimmed + '.');
     } catch (err) {
       setRiskState(null);
       setError('Risk state unavailable for ' + trimmed + ': ' + (err instanceof Error ? err.message : 'unknown error'));
@@ -217,10 +230,75 @@ export default function OperatorConsole() {
     }
   }, [fatigueDraft, headers, runId]);
 
+  const switchMode = useCallback(async () => {
+    const trimmed = runId.trim();
+    if (!trimmed) {
+      setError('Enter a run ID before switching risk mode.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/runs/' + encodeURIComponent(trimmed) + '/risk-policy', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          tau0: riskState?.tau0 ?? 1.0,
+          gamma: riskState?.gamma ?? 1.0,
+          mode: modeDraft,
+          re_low: riskState?.re_low ?? 4.0,
+          re_high: riskState?.re_high ?? 12.0,
+        }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: RiskState = await res.json();
+      setRiskState(data);
+      setNotice('Switched risk mode to ' + modeDraft + ' for run ' + trimmed + '.');
+    } catch (err) {
+      setError('Mode switch failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers, modeDraft, riskState, runId]);
+
+  const updateBitBudget = useCallback(async () => {
+    const trimmed = runId.trim();
+    if (!trimmed) {
+      setError('Enter a run ID before setting bit budget.');
+      return;
+    }
+    const parsed = Number(maxBitsDraft);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      setError('Bit budget max_bits must be a non-negative number.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/v1/runs/' + encodeURIComponent(trimmed) + '/bit-budget', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ max_bits: parsed }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data: RiskState = await res.json();
+      setRiskState(data);
+      setNotice('Updated Shannon bit budget to ' + parsed.toFixed(1) + ' bits.');
+    } catch (err) {
+      setError('Bit budget update failed: ' + (err instanceof Error ? err.message : 'unknown error'));
+    } finally {
+      setBusy(false);
+    }
+  }, [headers, maxBitsDraft, runId]);
+
   const wealth = riskState?.e_process_wealth ?? riskState?.wealth;
   const hardCaps = riskState?.hard_caps ?? {};
   const effectiveCaps = riskState?.effective_caps ?? {};
   const capKeys = Array.from(new Set([...Object.keys(hardCaps), ...Object.keys(effectiveCaps)]));
+  const inBoundary = Boolean(riskState?.in_boundary);
+  const bitsUsed = typeof riskState?.bits_used === 'number' ? riskState.bits_used : 0;
+  const maxBits = typeof riskState?.max_bits === 'number' ? riskState.max_bits : null;
+  const bitPct = maxBits !== null && maxBits > 0 ? Math.max(0, Math.min(100, (bitsUsed / maxBits) * 100)) : 0;
 
   return (
     <section id="operator-console" className="console-section">
@@ -376,11 +454,14 @@ export default function OperatorConsole() {
             )}
           </article>
 
-          {/* A27 CARL Risk-State Panel */}
+          {/* A27/A28 CARL & BL-CBF Risk-State Panel */}
           <article className="console-card">
             <header className="console-card-head">
-              <h3>A27 · CARL Risk State</h3>
-              <span className="console-chip">A(M_t, F_t)</span>
+              <h3>A27/A28 · CARL &amp; BL-CBF Risk State</h3>
+              <div className="console-tags">
+                <span className="console-chip">{riskState?.mode ?? 'power_law'}</span>
+                {inBoundary && <span className="status-badge status-quarantined">in_boundary</span>}
+              </div>
             </header>
             <div className="console-run-row">
               <label>
@@ -427,6 +508,49 @@ export default function OperatorConsole() {
                 Update Fatigue
               </button>
             </div>
+
+            <div className="console-run-row">
+              <label>
+                Risk Mode
+                <select value={modeDraft} onChange={e => setModeDraft(e.target.value as RiskMode)}>
+                  <option value="power_law">power_law</option>
+                  <option value="pohlhausen_bl_cbf">pohlhausen_bl_cbf</option>
+                </select>
+              </label>
+              <button type="button" className="secondary-button" disabled={busy || !runId.trim()} onClick={switchMode}>
+                Switch Mode
+              </button>
+            </div>
+
+            <div className="console-run-row">
+              <label>
+                Shannon Bit Budget (max_bits)
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={maxBitsDraft}
+                  onChange={e => setMaxBitsDraft(e.target.value)}
+                />
+              </label>
+              <button type="button" className="secondary-button" disabled={busy || !runId.trim()} onClick={updateBitBudget}>
+                Set Bit Budget
+              </button>
+            </div>
+
+            {maxBits !== null && (
+              <div className="console-caps" style={{ marginBottom: 14 }}>
+                <div className="cap-row">
+                  <div className="cap-label">
+                    <code>covert_channel_bits</code>
+                    <span>{bitsUsed.toFixed(1)} / {maxBits.toFixed(1)} bits</span>
+                  </div>
+                  <div className="cap-track" role="progressbar" aria-valuenow={bitsUsed} aria-valuemin={0} aria-valuemax={maxBits}>
+                    <div className="cap-fill" style={{ width: bitPct + '%' }} />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {capKeys.length === 0 ? (
               <p className="console-empty">No cap telemetry loaded yet. Load a run ID to compare <code>hard_caps</code> vs <code>effective_caps</code>.</p>

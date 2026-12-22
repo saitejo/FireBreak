@@ -104,6 +104,10 @@ eff_cap = floor(hard_cap * att) <= hard_cap
 ```
 Children inherit their root family's risk state. When `used + units <= hard_cap` and `used + units > eff_cap`, reservation fails closed with `risk_attenuated_cap` (403) and logs `(wealth, fatigue, att)` on `action_events`. Operator-authenticated routes (`/v1/runs/{run_id}/risk-policy`, `/risk-signal`, `/fatigue`, `/risk-state`) reject agent tokens and validate all floats strictly finite. A `carl_fence` column and `carl_fence_{table}_v1` trigger fence archived A26 writers (12/12 fenced).
 
+## Pohlhausen BL-CBF, Kelly-GRAPA auto-betting, and Shannon bit-budget (A28)
+
+A28 extends `action_risk_state` with migration-safe columns (`mode`, `re_low`, `re_high`, `in_boundary`, `step_count`, `score_sum`, `score_sq_sum`, `max_bits`, `bits_used`) and `action_grants.bits_per_call`. In `pohlhausen_bl_cbf` mode, `reserve(...)` applies a Schmitt-Trigger hysteresis barrier (`Re >= re_low` latches `in_boundary=1`, clears at `Re < 0.6 * re_low`) and enforces `units <= floor(psi * (hard_cap - used))` with Pohlhausen quartic $\Psi(\eta)=(1-\eta)^3(1+\eta)$, denying `cbf_step_barrier` (403). `auto_bet=True` computes a strictly predictable Kelly-GRAPA bet from prior `(step_count, score_sum, score_sq_sum)`. `POST /v1/runs/{run_id}/bit-budget` enforces an additive Shannon bit-budget (`bit_budget_exceeded` 403). An `a28_fence` column and trigger block archived A27 writers (12/12 fenced).
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.
