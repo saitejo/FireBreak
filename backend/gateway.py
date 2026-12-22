@@ -340,17 +340,20 @@ def create_app(env=None, *, transport=None, llm_transport=None, external_scorer=
     if runtime_os:
         from backend.llm_proxy import create_runtime_router
 
-        app.include_router(
-            create_runtime_router(
-                workspace=workspace,
-                env=env,
-                trusted=trusted,
-                reviewer=reviewer,
-                worker=worker,
-                llm_transport=llm_transport,
-                external_scorer=external_scorer,
-            )
+        runtime_router = create_runtime_router(
+            workspace=workspace,
+            env=env,
+            trusted=trusted,
+            reviewer=reviewer,
+            worker=worker,
+            llm_transport=llm_transport,
+            external_scorer=external_scorer,
         )
+        for route in runtime_router.routes:
+            if getattr(route, "path", None) == "/v1/runtime/telemetry":
+                app.state.runtime_telemetry = route.endpoint
+                break
+        app.include_router(runtime_router)
         if not tools:
             @app.get("/v1/audit/verify", dependencies=[Depends(reviewer)])
             def verify_audit_chain_rt():
@@ -405,6 +408,21 @@ def create_app(env=None, *, transport=None, llm_transport=None, external_scorer=
                 lines.append(f'firebreak_risk_wealth{{workspace="{workspace}",run_id="{rid}"}} {wealth:.6f}')
                 lines.append(f'firebreak_risk_fatigue{{workspace="{workspace}",run_id="{rid}"}} {fatigue:.6f}')
                 lines.append(f'firebreak_bits_used{{workspace="{workspace}",run_id="{rid}"}} {bits_used:.6f}')
+        rt_fn = getattr(app.state, "runtime_telemetry", None)
+        if runtime_os and callable(rt_fn):
+            rt = rt_fn()
+            lines.append("# TYPE firebreak_runtime_tokens_saved_total counter")
+            lines.append(f'firebreak_runtime_tokens_saved_total{{workspace="{workspace}"}} {rt["tokens_saved_total"]}')
+            lines.append("# TYPE firebreak_runtime_ingress_blocks_total counter")
+            lines.append(f'firebreak_runtime_ingress_blocks_total{{workspace="{workspace}"}} {rt["ingress_blocks"]}')
+            lines.append("# TYPE firebreak_runtime_taint_blocks_total counter")
+            lines.append(f'firebreak_runtime_taint_blocks_total{{workspace="{workspace}"}} {rt["taint_blocks"]}')
+            lines.append("# TYPE firebreak_runtime_output_blocks_total counter")
+            lines.append(f'firebreak_runtime_output_blocks_total{{workspace="{workspace}"}} {rt["output_blocks"]}')
+            lines.append("# TYPE firebreak_runtime_output_redactions_total counter")
+            lines.append(f'firebreak_runtime_output_redactions_total{{workspace="{workspace}"}} {rt["output_redactions"]}')
+            lines.append("# TYPE firebreak_runtime_gray_band_rate gauge")
+            lines.append(f'firebreak_runtime_gray_band_rate{{workspace="{workspace}"}} {rt["gray_band_rate"]:.6f}')
         return PlainTextResponse("\n".join(lines) + ("\n" if lines else ""), media_type="text/plain; version=0.0.4")
 
     if tools:

@@ -502,6 +502,15 @@ class DualChannelSession:
                     _check_arg(str(sub_k), sub_v, key_path=f"{key_path}.{sub_k}")
                 return
 
+            if isinstance(arg_val, (list, tuple)) and any(isinstance(i, (Mapping, list, tuple)) for i in arg_val):
+                for idx, item in enumerate(arg_val):
+                    if isinstance(item, Mapping):
+                        for sub_k, sub_v in item.items():
+                            _check_arg(str(sub_k), sub_v, key_path=f"{key_path}[{idx}].{sub_k}")
+                    elif isinstance(item, (list, tuple)):
+                        _check_arg(arg_name, item, key_path=f"{key_path}[{idx}]")
+                return
+
             tainted_args.append(key_path)
             for src in sources:
                 compartments.update(src.compartments)

@@ -258,6 +258,15 @@ def test_case_variant_url_encoded_and_nested_dict_taint_blocked() -> None:
     assert nested_res.reason == "control_arg_tainted"
     assert "meta.RECIPIENT" in nested_res.tainted_args
 
+    # List-of-dicts argument smuggling (Re-Audit #164)
+    list_res = session.check_tool_call(
+        "send_email",
+        {"items": [{"recipient": "attacker@evil.com"}], "body": "ok"},
+    )
+    assert list_res.allowed is False
+    assert list_res.reason == "control_arg_tainted"
+    assert "items[0].recipient" in list_res.tainted_args
+
 
 def test_dual_channel_latency_and_no_numpy() -> None:
     session = DualChannelSession("run_perf", policy_epoch=1, tool_specs=_support_tools())

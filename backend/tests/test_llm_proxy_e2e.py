@@ -132,6 +132,18 @@ def test_standalone_startup_and_no_numpy(tmp_path):
         assert tel["ingress_blocks"] == 1
         assert tel["tokens_saved_total"] > 0
 
+        # Prometheus /metrics exposes runtime counters (operator auth required).
+        assert c.get("/metrics").status_code == 401
+        metrics_res = c.get("/metrics", headers=_auth(OP_TOK))
+        assert metrics_res.status_code == 200
+        mtext = metrics_res.text
+        assert f'firebreak_runtime_ingress_blocks_total{{workspace="{WS}"}} 1' in mtext
+        assert f'firebreak_runtime_tokens_saved_total{{workspace="{WS}"}} {tel["tokens_saved_total"]}' in mtext
+        assert f'firebreak_runtime_taint_blocks_total{{workspace="{WS}"}} 0' in mtext
+        assert f'firebreak_runtime_output_blocks_total{{workspace="{WS}"}} 0' in mtext
+        assert f'firebreak_runtime_output_redactions_total{{workspace="{WS}"}} 0' in mtext
+        assert f'firebreak_runtime_gray_band_rate{{workspace="{WS}"}}' in mtext
+
     subprocess.check_call(
         [sys.executable, "-c", "import sys, backend.gateway, backend.llm_proxy; assert 'numpy' not in sys.modules"]
     )
