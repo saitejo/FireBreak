@@ -101,3 +101,22 @@ PYTHONPATH=.venv/bench-a19:. .venv/bin/python experiments/intent_trace.py
 ```
 
 All effect traces use isolated databases and synthetic handlers. Duplicate counts are handler POSTs above the number of distinct intended business actions. The identifier is provided only on versions supporting it.
+
+## A21–A23 contention and startup profiles
+
+Run sequentially on an otherwise idle machine. These commands archive the exact predecessor and use identical harnesses. They do not change the checkout.
+
+```sh
+mkdir -p .venv/bench-a20 .venv/bench-a21 .venv/bench-a22
+git archive 711866a backend | tar -x -C .venv/bench-a20
+git archive 61401e6 backend | tar -x -C .venv/bench-a21
+git archive 59196ac backend | tar -x -C .venv/bench-a22
+.venv/bin/python experiments/paired_contention.py --baseline .venv/bench-a20 --candidate .venv/bench-a21
+.venv/bin/python experiments/paired_contention.py --baseline .venv/bench-a21 --candidate .venv/bench-a22
+.venv/bin/python experiments/startup_pair.py --baseline .venv/bench-a22 --candidate .
+.venv/bin/python experiments/paired_contention.py --baseline .venv/bench-a22 --candidate .
+.venv/bin/python -m experiments.startup_integrity --archive .venv/bench-a22
+.venv/bin/python experiments/paired_contention.py --baseline .venv/bench-a19 --candidate . --first-seed 101
+```
+
+The last command uses the archived A19 backend from the previous section. To reproduce A23 after later work, replace the current candidate with an archive of the A23 backend. Use its root as PYTHONPATH for the integrity script. On twelve samples per burst the nearest-rank p95 is the largest elapsed time. The reported statistic is the median across nine such bursts per size. Measuring sustained traffic and multiple hosts would require separate workloads.

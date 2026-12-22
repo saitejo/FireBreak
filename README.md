@@ -2,6 +2,8 @@
 
 A self-hosted gateway that controls what AI agents can do together. A trusted backend approves exact tool arguments. Agents share a workflow budget for reads, private data, writes and external actions. Operators can review a send after a private read, stop an entire run or verify an uncertain outcome without resending it.
 
+A trusted issuer can link delegated runs under one parent, and assign a durable [business intent ID](docs/INTENTS.md) to prevent duplicate reservations across replacement grants. New deployments should test both mandatory budget and mandatory intent modes on isolated data before rollout.
+
 Use customer-operated HTTPS handlers for tools such as email, record retrieval, file sharing and ticket updates. A separate optional adapter supports bounded USD Stripe refunds. Protect every route to the underlying provider. Firebreak only controls traffic it mediates.
 
 **Start with the [architecture and mathematics](docs/ARCHITECTURE.md), [version comparisons](ARCHITECTURE_COMPARISONS.md) or [investor brief](docs/INVESTOR.md).** [Desktop preview](docs/img/site.png) · [Mobile preview](docs/img/mobile.png)

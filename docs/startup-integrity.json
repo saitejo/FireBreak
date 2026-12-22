@@ -1,0 +1,116 @@
+{
+  "intact": {
+    "A22": {
+      "startup": "accepted",
+      "invalid_accepted": false,
+      "fresh_reservation": true,
+      "totals_correct_after_reservation": true
+    },
+    "current": {
+      "startup": "accepted",
+      "invalid_accepted": false,
+      "fresh_reservation": true,
+      "totals_correct_after_reservation": true
+    }
+  },
+  "orphan_operation": {
+    "A22": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    },
+    "current": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    }
+  },
+  "wrong_grant_usage": {
+    "A22": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    },
+    "current": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    }
+  },
+  "local_only_over_cap": {
+    "A22": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    },
+    "current": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    }
+  },
+  "family_over_cap": {
+    "A22": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    },
+    "current": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    }
+  },
+  "drifted_totals": {
+    "A22": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    },
+    "current": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    }
+  },
+  "invalid_intent": {
+    "A22": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    },
+    "current": {
+      "startup": "rejected",
+      "error": "DatabaseError",
+      "invalid_accepted": false
+    }
+  },
+  "missing_trigger": {
+    "A22": {
+      "startup": "accepted",
+      "invalid_accepted": false,
+      "fresh_reservation": true,
+      "totals_correct_after_reservation": true
+    },
+    "current": {
+      "startup": "accepted",
+      "invalid_accepted": false,
+      "fresh_reservation": true,
+      "totals_correct_after_reservation": true
+    }
+  },
+  "incorrect_trigger": {
+    "A22": {
+      "startup": "accepted",
+      "invalid_accepted": false,
+      "fresh_reservation": true,
+      "totals_correct_after_reservation": true
+    },
+    "current": {
+      "startup": "accepted",
+      "invalid_accepted": false,
+      "fresh_reservation": true,
+      "totals_correct_after_reservation": true
+    }
+  }
+}

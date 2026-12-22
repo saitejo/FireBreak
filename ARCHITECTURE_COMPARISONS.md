@@ -206,3 +206,29 @@ Accept. Sequential medians fell 37.36% and 34.40%. Both are below the correspond
 ## A23 premeasurement contract · reduce restart work without skipping validation
 
 Compare against A22. Audit initialization currently recreates unchanged triggers, scans the operation log separately for intent checks and recomputes local budget sums already independently verified against totals. Retain exact consistency checks in the same transaction. Measure reopening at 100 and 100,000 completed operations, 25 subsequent reservations, seeds 42–46, alternating version order. Require lower median reopen at both sizes and at least 20% lower at 100,000. Require no more than 10% regression in the median of reservation medians at either size. Reject on any corruption accepted that A22 rejects, broken migration, missed writer fencing, or a stale trigger left unrepaired. Re-run the same linked workload at 2 and 128 children to disclose latency changes outside the primary workload.
+
+### A19 to A23 cross-check protocol
+
+In addition to predecessor tests, compare the beginning and end of this cycle directly using the same two linked families and paired contention harness. Use new seeds 101–103 for independent target selection. Record median sequential time, median burst p95, reopen and paired burst wins at each size. No multiplying ratios across stages. These are separate durability and latency checks on private reads. They do not measure overall agent throughput, provider latency or network effects.
+
+**A23 versus A22 (59196ac).** Retain. The upgrade compares each stored trigger to the expected definition before changing it. A single pass checks operation scope and intent linkage. Budget validation runs on per-effect totals only after independently aggregating the operation log in the same transaction. Existing indexed grant lookups count usage. Startup still depends on history size and holds the writer lock. No journal mode, synchronization policy or transaction scope changed.
+
+[Five alternating seed pairs](docs/startup-pair.json), times in ms. Medians across five reopen measurements and five per-run summaries of 25 durable reservations each.
+
+| Prior operations | Reopen A22 → A23 | Median reservation A22 → A23 | p95 reservation A22 → A23 |
+| --- | --- | --- | --- |
+| 100 | 1.461 → 0.875 | 0.527 → 0.512 | 0.700 → 0.683 |
+| 100,000 | 134.592 → 67.705 | 0.634 → 0.622 | 0.810 → 0.839 |
+
+Reopen time fell 40.1% and 49.7% respectively. The larger reservation p95 rose 0.029 ms. [Nine matched integrity cases](docs/startup-integrity.json) agreed on intact state, rejected all six inconsistent ledgers and verified both trigger repairs by reserving again and comparing totals to raw operations. The [trigger tests](backend/tests/test_startup_validation.py) check that a healthy restart does not mutate the schema and each trigger is individually repaired. All 348 tests passed. A17 migration, A19 fencing and 6,000 independently modeled family steps passed. The database format remains compatible with A22.
+
+[Secondary linked-run comparison](docs/startup-contention.json), median of nine statistics per size in ms. With two children the sequential median rose 0.523 → 0.533, burst p95 fell 7.867 → 7.320, and reopen fell 1.500 → 0.940. With 128 children sequential median fell 0.760 → 0.739, burst p95 rose 9.758 → 10.068 and reopen fell 2.780 → 1.813. No claim that all request paths improved.
+
+**A19 → A23 direct cross-check.** [Fresh matched targets](docs/architecture-cycle.json) produced 9/9 lower burst p95s at two children and 9/9 at 128 children. The same three fresh seeds select targets within each pair. The units below are local milliseconds, aggregated with the same A21 estimator.
+
+| Children | Sequential median | Sequential p95 | Burst median | Burst p95 | Reopen median |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 0.789 → 0.522 | 1.066 → 0.664 | 25.423 → 3.980 | 98.933 → 6.943 | 1.810 → 0.910 |
+| 128 | 0.953 → 0.730 | 1.199 → 0.973 | 35.307 → 5.588 | 127.484 → 9.988 | 3.403 → 1.789 |
+
+Median burst p95 improved 14.25× and 12.76× respectively. The range of individual paired burst p95 ratios was 9.89–17.96× and 8.85–18.07×. These are observations from one machine with a shared runtime and correlated storage conditions. This is a synthetic private-read admission profile. It cannot establish an independent service-level objective, user-visible agent speedup, or a 1,000× gain.

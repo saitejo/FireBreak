@@ -85,6 +85,14 @@ CREATE INDEX IF NOT EXISTS action_event_workspace ON action_events(workspace,seq
 """
 
 
+def _ensure_trigger(db, name, definition):
+    """Install or repair a static internal definition, preserving a matching schema."""
+    row = db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?", (name,)).fetchone()
+    if row is None or row[0] != definition:
+        db.execute(f"DROP TRIGGER IF EXISTS {name}")
+        db.execute(definition)
+
+
 def _verify_totals(db):
     """Install once on upgrade, then independently recompute and reject drift."""
     summary = """SELECT workspace,run_id,effect,count(*) AS calls,sum(units) AS units
@@ -106,9 +114,8 @@ def _verify_totals(db):
         """).fetchone()
         if mismatch:
             raise sqlite3.DatabaseError("inconsistent action totals")
-    # Refresh the trigger in the same transaction so an upgrade cannot retain old logic.
-    db.execute("DROP TRIGGER IF EXISTS count_action_reservation")
-    db.execute("""CREATE TRIGGER count_action_reservation AFTER INSERT ON action_operations
+    _ensure_trigger(db, "count_action_reservation",
+                    """CREATE TRIGGER count_action_reservation AFTER INSERT ON action_operations
                   BEGIN
                     INSERT INTO action_totals VALUES(NEW.workspace,NEW.run_id,NEW.effect,1,NEW.units)
                     ON CONFLICT(workspace,run_id,effect) DO UPDATE
@@ -169,8 +176,8 @@ def _install_writer_fence(db):
             db.execute(f"ALTER TABLE {table} ADD COLUMN writer_epoch INTEGER")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
-        db.execute(f"DROP TRIGGER IF EXISTS fence_{table}_v1")
-        db.execute(f"""CREATE TRIGGER fence_{table}_v1 BEFORE INSERT ON {table}
+        _ensure_trigger(db, f"fence_{table}_v1",
+                        f"""CREATE TRIGGER fence_{table}_v1 BEFORE INSERT ON {table}
                       WHEN NEW.writer_epoch IS NOT {WRITER_EPOCH}
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
@@ -196,14 +203,56 @@ def _install_intents(db):
             OR min(intent_effect) NOT IN ('external','write')
         UNION ALL
         SELECT 1 FROM action_grants WHERE intent_id IS NULL AND intent_effect IS NOT NULL
-        UNION ALL
-        SELECT 1 FROM action_operations o JOIN action_grants g
-          ON o.workspace=g.workspace AND o.grant_id=g.grant_id
-        WHERE o.intent_id IS NOT g.intent_id OR (g.intent_id IS NOT NULL AND o.effect!=g.intent_effect)
         LIMIT 1
     """).fetchone()
     if mismatch:
         raise sqlite3.DatabaseError("inconsistent action intent")
+
+
+def _verify_grants_and_operations(db):
+    # Count by indexed grant key rather than materializing all operation and budget joins.
+    mismatch = db.execute("""
+        SELECT 1 FROM action_grants g
+        WHERE g.used_calls > g.max_calls
+           OR g.used_calls != (SELECT count(*) FROM action_operations o
+                               WHERE o.workspace=g.workspace AND o.grant_id=g.grant_id)
+           OR typeof(g.units_per_call)!='integer' OR g.units_per_call NOT BETWEEN 1 AND 1000000
+           OR (g.units_per_call!=1 AND NOT EXISTS (
+                SELECT 1 FROM action_budgets b WHERE b.workspace=g.workspace AND b.run_id=g.run_id))
+        LIMIT 1
+    """).fetchone()
+    if mismatch:
+        raise sqlite3.DatabaseError("inconsistent action ledger")
+    # Check scope and the exact intent link during the same pass over operation history.
+    invalid = db.execute("""
+        SELECT o.intent_id IS NOT g.intent_id OR
+               (g.intent_id IS NOT NULL AND o.effect!=g.intent_effect) AS bad_intent
+        FROM action_operations o
+        LEFT JOIN action_grants g ON o.workspace=g.workspace AND o.grant_id=g.grant_id
+        WHERE g.grant_id IS NULL OR o.operation_id IS NULL
+           OR o.agent!=g.agent OR o.run_id!=g.run_id OR o.units!=g.units_per_call
+           OR typeof(o.units)!='integer' OR o.effect NOT IN ('read','private_read','external','write','legacy')
+           OR o.intent_id IS NOT g.intent_id OR (g.intent_id IS NOT NULL AND o.effect!=g.intent_effect)
+        LIMIT 1
+    """).fetchone()
+    if invalid:
+        raise sqlite3.DatabaseError("inconsistent action intent" if invalid["bad_intent"] else "inconsistent action ledger")
+
+
+def _verify_budget_limits(db):
+    # _verify_totals must first validate every counter from the log in this transaction.
+    invalid = db.execute("""
+        SELECT 1 FROM action_budgets b
+        LEFT JOIN action_totals t ON t.workspace=b.workspace AND t.run_id=b.run_id
+        WHERE min(b.read,b.private_read,b.write,b.external)<0
+           OR max(b.read,b.private_read,b.write,b.external)>1000000
+           OR t.effect='legacy'
+           OR t.units>CASE t.effect WHEN 'read' THEN b.read WHEN 'private_read' THEN b.private_read
+                                    WHEN 'write' THEN b.write WHEN 'external' THEN b.external ELSE 0 END
+        LIMIT 1
+    """).fetchone()
+    if invalid:
+        raise sqlite3.DatabaseError("inconsistent action ledger")
 
 
 def _close_owned(pid, db):
@@ -236,43 +285,12 @@ class ActionLedger:
                     # Earlier versions didn't record effects. Treat previous calls as potentially private.
                     db.execute("ALTER TABLE action_operations ADD COLUMN effect TEXT NOT NULL DEFAULT 'legacy'")
                 db.execute("CREATE INDEX IF NOT EXISTS action_run_effects ON action_operations(workspace,run_id,effect)")
-                mismatch = db.execute("""
-                    SELECT 1 FROM action_grants g
-                    LEFT JOIN action_operations o ON o.workspace=g.workspace AND o.grant_id=g.grant_id
-                    LEFT JOIN action_budgets b ON b.workspace=g.workspace AND b.run_id=g.run_id
-                    GROUP BY g.workspace,g.grant_id
-                    HAVING g.used_calls != COUNT(o.operation_id) OR g.used_calls > g.max_calls
-                    OR typeof(g.units_per_call)!='integer' OR g.units_per_call NOT BETWEEN 1 AND 1000000
-                    OR (g.units_per_call!=1 AND b.run_id IS NULL)
-                    LIMIT 1
-                """).fetchone()
-                orphan = db.execute("""
-                    SELECT 1 FROM action_operations o
-                    LEFT JOIN action_grants g ON o.workspace=g.workspace AND o.grant_id=g.grant_id
-                    WHERE g.grant_id IS NULL OR o.agent != g.agent OR o.run_id != g.run_id
-                    OR o.units!=g.units_per_call OR typeof(o.units)!='integer'
-                    OR o.effect NOT IN ('read','private_read','external','write','legacy')
-                    LIMIT 1
-                """).fetchone()
-                invalid = db.execute("""
-                    SELECT 1 FROM action_budgets b LEFT JOIN action_operations o
-                      ON b.workspace=o.workspace AND b.run_id=o.run_id
-                    GROUP BY b.workspace,b.run_id HAVING
-                      min(b.read,b.private_read,b.write,b.external)<0 OR
-                      max(b.read,b.private_read,b.write,b.external)>1000000 OR
-                      count(CASE WHEN o.effect='legacy' THEN 1 END)>0 OR
-                      sum(CASE WHEN o.effect='read' THEN o.units ELSE 0 END)>b.read OR
-                      sum(CASE WHEN o.effect='private_read' THEN o.units ELSE 0 END)>b.private_read OR
-                      sum(CASE WHEN o.effect='write' THEN o.units ELSE 0 END)>b.write OR
-                      sum(CASE WHEN o.effect='external' THEN o.units ELSE 0 END)>b.external
-                    LIMIT 1
-                """).fetchone()
-                if mismatch or orphan or invalid:
-                    raise sqlite3.DatabaseError("inconsistent action ledger")
+                _install_intents(db)
+                _verify_grants_and_operations(db)
                 _verify_totals(db)
+                _verify_budget_limits(db)
                 _install_delegation(db)
                 _install_writer_fence(db)
-                _install_intents(db)
                 if require_intent:
                     db.execute("INSERT OR IGNORE INTO action_policy VALUES('require_intent')")
                 db.commit()
