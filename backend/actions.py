@@ -76,6 +76,37 @@ CREATE INDEX IF NOT EXISTS action_event_workspace ON action_events(workspace,seq
 """
 
 
+def _verify_totals(db):
+    """Install once on upgrade, then independently recompute and reject drift."""
+    summary = """SELECT workspace,run_id,effect,count(*) AS calls,sum(units) AS units
+                 FROM action_operations GROUP BY workspace,run_id,effect"""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='action_totals'").fetchone():
+        db.execute("""CREATE TABLE action_totals (
+                    workspace TEXT NOT NULL, run_id TEXT NOT NULL, effect TEXT NOT NULL,
+                    calls INTEGER NOT NULL, units INTEGER NOT NULL, PRIMARY KEY(workspace,run_id,effect)
+                    ) WITHOUT ROWID""")
+        db.execute("INSERT INTO action_totals " + summary)
+    else:
+        mismatch = db.execute(f"""
+            WITH actual AS ({summary})
+            SELECT 1 FROM actual a LEFT JOIN action_totals t USING(workspace,run_id,effect)
+            WHERE t.calls IS NULL OR t.calls!=a.calls OR t.units!=a.units
+            UNION ALL
+            SELECT 1 WHERE (SELECT count(*) FROM actual)!=(SELECT count(*) FROM action_totals)
+            LIMIT 1
+        """).fetchone()
+        if mismatch:
+            raise sqlite3.DatabaseError("inconsistent action totals")
+    # Refresh the trigger in the same transaction so an upgrade cannot retain old logic.
+    db.execute("DROP TRIGGER IF EXISTS count_action_reservation")
+    db.execute("""CREATE TRIGGER count_action_reservation AFTER INSERT ON action_operations
+                  BEGIN
+                    INSERT INTO action_totals VALUES(NEW.workspace,NEW.run_id,NEW.effect,1,NEW.units)
+                    ON CONFLICT(workspace,run_id,effect) DO UPDATE
+                    SET calls=calls+1,units=units+NEW.units;
+                  END""")
+
+
 class ActionLedger:
     def __init__(self, path, *, require_budget=False):
         self.require_budget = require_budget
@@ -128,6 +159,7 @@ class ActionLedger:
                 """).fetchone()
                 if mismatch or orphan or invalid:
                     raise sqlite3.DatabaseError("inconsistent action ledger")
+                _verify_totals(db)
                 db.commit()
             except BaseException:
                 db.rollback()
@@ -190,10 +222,10 @@ class ActionLedger:
                 raise Denied("budget_required")
             return
         if effect is not None:
-            used = db.execute("""SELECT coalesce(sum(units),0) FROM action_operations
-                                 WHERE workspace=? AND run_id=? AND effect=?""",
-                              (workspace, run_id, effect)).fetchone()[0]
-            if used + units > limits[effect]:
+            total = db.execute("""SELECT units FROM action_totals
+                                  WHERE workspace=? AND run_id=? AND effect=?""",
+                               (workspace, run_id, effect)).fetchone()
+            if (total[0] if total else 0) + units > limits[effect]:
                 raise Denied("run_limit")
 
     def create_run(self, workspace, run_id, limits):
@@ -225,8 +257,8 @@ class ActionLedger:
             if limits is None:
                 raise Denied("budget_not_found")
             used = dict.fromkeys(EFFECTS, 0)
-            used.update(dict(db.execute("""SELECT effect, sum(units) FROM action_operations
-                                           WHERE workspace=? AND run_id=? GROUP BY effect""", (workspace, run_id))))
+            used.update(dict(db.execute("""SELECT effect, units FROM action_totals
+                                           WHERE workspace=? AND run_id=?""", (workspace, run_id))))
             stopped = db.execute("SELECT stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
                                  (workspace, run_id)).fetchone()
             return {"run_id": run_id, "limits": limits, "used": used,
@@ -285,7 +317,7 @@ class ActionLedger:
 
     @staticmethod
     def _generation(db, workspace, run_id):
-        return db.execute("""SELECT count(*) FROM action_operations
+        return db.execute("""SELECT coalesce(sum(calls),0) FROM action_totals
                              WHERE workspace=? AND run_id=? AND effect IN ('private_read','legacy')""",
                           (workspace, run_id)).fetchone()[0]
 
@@ -424,7 +456,7 @@ class ActionLedger:
             try:
                 grants = [self._public_grant(row) for row in db.execute(
                     """WITH history AS (
-                         SELECT run_id, count(*) AS generation FROM action_operations
+                         SELECT run_id, sum(calls) AS generation FROM action_totals
                          WHERE workspace=? AND effect IN ('private_read','legacy') GROUP BY run_id
                        )
                        SELECT g.*, coalesce(h.generation,0) AS generation, r.approved_until, s.stopped_at

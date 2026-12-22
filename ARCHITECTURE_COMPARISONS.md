@@ -113,3 +113,12 @@ A14 counts each call as one, so one call can send to many recipients. Pair A14 w
 ## A16 premeasurement contract · bounded reservation accounting
 
 Compare A15 to A16 on durable private-read reservations at 100 and 100,000 historical operations on a single budgeted run. Use grants of at most 1,000 calls, 25 samples per size, three paired seeds with alternating version order. Measure elapsed median and nearest-rank p95 in milliseconds. Retain if the median of large-history medians improves by at least 2×, the median small-history slowdown is under 25%, and no exposure or review counter can drift unnoticed on restart. Require existing ledgers to migrate and unit-weighted tests to pass. Startup cost, added disk writes and concentration assumptions must be disclosed. Exclude handler time and completion.
+
+**A16 versus A15 (1c9ceb1).** A SQLite insertion trigger maintains the sum of units and reservation count by workspace, run and effect. A new installation or upgrade builds them from operations. Subsequent startup verifies all rows against independent aggregates. Four [corruption tests](backend/tests/test_action_totals.py) cover missing, extra and incorrect counters. Every insertion adds a bounded write. Ledger storage, backups and startup checks still grow with history.
+
+| Prior private reads | A15 median → A16 median | A15 p95 → A16 p95 | A15 reopen → A16 reopen |
+| --- | --- | --- | --- |
+| 100 | 0.927 → 0.742 ms | 1.082 → 0.924 ms | 0.520 → 0.928 ms |
+| 100,000 | 11.930 → 0.883 ms | 12.921 → 1.114 ms | 94.450 → 110.333 ms |
+
+[Raw measurements](docs/budget-scaling.json) are summarized as medians of three runs per version. [Harness](experiments/budget_scaling.py) used seeds 42, 43, 44, alternating version order starting with A15, randomized history-size order and one warmup per history. The larger workload improved 13.51× on the primary metric and cost 16.8% more at reopen. Accept for this local workload. No distributed, sustained concurrency or end-to-end performance claim. A downgrade to A15 requires a drained installation and versioned backup, with current policies and totals verified before reopening. No general 1,000× gain was measured.

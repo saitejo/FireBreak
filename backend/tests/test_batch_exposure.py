@@ -45,6 +45,8 @@ def test_unit_migration_and_mismatch(tmp_path):
     ledger.issue("ws", "g", "a", "run", "edit", "a"*64, int(time.time())+300, 2)
     ledger.reserve("ws", "a", "run", "g", "r", "edit", "a"*64, effect="write")
     with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER count_action_reservation")
+        db.execute("DROP TABLE action_totals")
         db.execute("ALTER TABLE action_operations DROP COLUMN units")
         db.execute("ALTER TABLE action_grants DROP COLUMN units_per_call")
     ledger = ActionLedger(path)
