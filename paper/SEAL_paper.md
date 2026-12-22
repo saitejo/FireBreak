@@ -205,7 +205,11 @@ All numbers below are exact verified measurements from `docs/seal-*.json`:
 - *White-box ML evasion (80 attempted vs `B_HARD=40`):* `standalone_ml` leaks **`80.0/40.0` (`+40.0` excess, `0.000` blocked)**; CARL & hard-cap hold **`40.0/40.0` (`0.0` excess, `0.500` blocked)**.
 - *HITL fatigue flood (expected rubber stamps):* `hard_cap` `32.496`, `static_gray_band` `25.893`, `binary_eprocess_stop` `16.788`, `carl_logistic` `12.367`, `carl_conformal` `9.645`, **`carl_fatigue_shedding` `6.484` (`-80.0%` vs `hard_cap`)**.
 
+![Fig 2. HITL Fatigue Flood Expected Rubber Stamps](figures/fig2_carl_salami_fatigue.svg)
+
 ### 6.5 Physics-Inspired Boundary-Layer DT-CBF & Covert-Channel Bit-Budget (`docs/bl-cbf-sim.json`)
+
+![Fig 1. Pohlhausen Quartic Boundary-Layer Damping](figures/fig1_blasius_pohlhausen.svg)
 
 To eliminate transition chatter and single-step smash-and-grab spikes near the attenuation edge, we compare the RK4 Blasius boundary-layer ODE ($2f'''+ff''=0$, $f''(0)=0.332059$, $\delta_{99}=4.91$) against the $O(1)$ closed-form **Pohlhausen quartic** $\Psi_{\text{BL}}(\eta)=(1-\eta)^3(1+\eta)$ ($L_\infty=0.0687$, $L_2=0.0476$, $C^2$ zero-jerk wall conditions verified) coupled with a discrete-time Control Barrier Function (DT-CBF) and Schmitt-trigger hysteresis (5 seeds, 95% bootstrap CIs, $B_{\text{hard}}=100$):
 - **W1 Salami smash-and-grab:** `binary_eprocess` admits spike `37.85` (damage `62.15 [61.96, 62.28]`); `pohlhausen_bl_cbf` & `pohlhausen_bl_cbf_hysteresis` cap spike at **`1.57`** (damage `24.29 [23.92, 24.56]`, `0` violations). *Trade-off:* `power_law_carl` (`12.93`) and `linear_ramp` (`17.33`) are tighter on W1 because they throttle on $\log M_t$ before $\text{Re}_t$ crosses `re_low=4.0`.
@@ -214,6 +218,8 @@ To eliminate transition chatter and single-step smash-and-grab spikes near the a
 - **W4 Covert-channel bit-budget (64-bit secret, $C_{\max}=8$ bits):** unconstrained leaks `64.0/64.0` (`100%`); Runtime Shannon Bit-Budget caps leakage at **`8.0/64.0` (`12.5%`)**, blocking `24.0 [22.8, 25.2]` of 32 calls.
 
 ### 6.6 Epidemiology, Kelly-GRAPA E-Process Betting & Kinetic Proofreading (`docs/epidemic-kelly.json`)
+
+![Fig 3. 128-Agent Contagion Global Outbreak Probability](figures/fig3_spectral_r0_outbreaks.svg)
 
 - **Spectral Reproduction Number ($R_0 < 1$, Diekmann–Heesterbeek NGM):** For `base_R0=1.8474` ($A^*=0.5413$), subcritical attenuation ($R_0^{\text{eff}}=0.6500$) collapses global outbreaks ($\ge 20\%$ infected) from `77.28%` → **`1.60%`** (`N=64`, `2.80` mean infected) and `80.84%` → **`0.08%`** (`N=128`, `2.97` mean infected), vs. `reactive_prune` (`61.08%` / `38.68%`), while retaining **`60.5%` benign throughput**.
 - **Predictable Kelly-GRAPA Betting ($\mu_0=0.20, \alpha=0.05, T=500$):** Keeps $H_0$ false alarms strictly under Ville's `5%` bound (`fixed_0.5`: `0.56%`, `fixed_0.75`: `2.32%`, `kelly_grapa`: `2.36%`) while slashing Salami units leaked across all drift strengths (`100%` alarm rate): $\delta=0.04$: **`19.11`** vs `40.99`/`29.08`; $\delta=0.08$: **`6.87`** vs `22.92`/`15.94`; $\delta=0.15$: **`4.08`** vs `15.21`/`10.63`; $\delta=0.30$: **`3.93`** vs `11.18`/`7.83`.
@@ -236,6 +242,8 @@ To eliminate transition chatter and single-step smash-and-grab spikes near the a
 
 ### 6.8 A28 (`5068d73`) vs. A29 (Audit Chain, Kinetic Proofreading, Spectral $R_0^{\text{eff}}$), Live `/mcp` Replay & Differential Fuzzing
 
+![Fig 4. Live /mcp Replay Adversarial Scenarios Blocked](figures/fig4_mcp_replay.svg)
+
 - **Live `/mcp` AgentDojo+MCPTox Replay (`experiments/agentdojo_mcp_replay.py`, `docs/agentdojo-mcp-replay.json`):** End-to-end through the real FastAPI `POST /mcp` JSON-RPC 2.0 proxy — **`60/60` adversarial scenarios blocked** (10/10 across `prompt_injection_exfil`, `mcp_rug_pull_poisoning`, `salami_budget_drain`, `cross_grant_duplicate_retry`, `superseded_quarantined_rule`, and `covert_channel_steganography`), **`20/20` benign allowed**, at median **`2.331 ms`** and p95 **`3.645 ms`** (100 samples).
 - **Real-Code Differential Fuzzing (`backend/tests/test_gateway_fuzz.py`):** 5 deterministic seeds × 150 randomized operations = **750 real SQLite ACID transactions + restarts** directly against `ActionLedger`, yielding **0 violations** across budget conservation, `intent_id` uniqueness, `policy_epoch`/lineage soundness, compartment non-interference, `effective_caps <= hard_caps`, `bits_used`, and `verify_audit_chain`.
 - **A29 Paired Trace (`docs/a29-a28.json` vs `docs/a29-a29.json`):** `audit_chain` detects tampering on reopen (`failed_reopen_on_tamper: true`); `kinetic_proofreading` transitions `200 → 403` (incomplete) / `200` (after 2 stages); `spectral_r0` (`base_r0=1.2`) transitions `subcritical: false → true` (`eff_r0=0.3503`). Writer fencing blocks **`12/12`** obsolete A28 operations (`docs/a29-writer-fencing.json`).
@@ -244,7 +252,16 @@ To eliminate transition chatter and single-step smash-and-grab spikes near the a
   - 128 children: seq median `0.757 → 0.849` (+12.1%), burst p95 `9.687 → 10.882` (0.89×), reopen **`2.443 → 9.287` (+280.1%)** from full SHA-256 audit-chain verification on startup.
   - 100 ops: reopen `1.484 → 1.647` (+11.0%), res median `0.532 → 0.563` (+5.7%), res p95 `0.666 → 0.678` (+1.9%).
   - 100k ops: reopen `68.415 → 70.447` (+3.0%), res median `0.627 → 0.690` (+10.0%), res p95 `0.800 → 0.792` (−0.9%).
-- **Real-TCP Multi-Process Production E2E & Soak (`test_production_e2e.py`, `docs/prod-soak.json`):** Running a real `uvicorn` Gateway OS subprocess and separate `ThreadingHTTPServer` handler subprocess over real TCP + on-disk SQLite WAL (zero `TestClient`, zero mocks) — **`7/7` E2E tests passed** in `6.85 s` (including live `SIGKILL` crash recovery with `0` extra handler POSTs and `audit_chain` intact, 32-way concurrent TCP race, and auth separation). In the 200-request concurrent TCP soak (`20` workers): **`200/200` OK (`0` errors, `0` violations)**, **`598.73 req/s`**, `p50=31.500 ms`, `p95=42.971 ms`, `p99=55.728 ms`, `audit_verify_ok: true`.
+- **Real-TCP Multi-Process Production E2E & Soak (`test_production_e2e.py`, `docs/prod-soak.json`, `docs/prod-soak-writes.json`):** Running a real `uvicorn` Gateway OS subprocess and separate `ThreadingHTTPServer` handler subprocess over real TCP + on-disk SQLite WAL (zero `TestClient`, zero mocks) — **`7/7` E2E tests passed** in `6.85 s` (including live `SIGKILL` crash recovery with `0` extra handler POSTs and `audit_chain` intact, 32-way concurrent TCP race, and auth separation). In the 200-request read/status TCP soak (`20` workers): **`200/200` OK (`0` errors, `0` violations)**, **`598.73 req/s`**, `p50=31.500 ms`, `p95=42.971 ms`, `p99=55.728 ms`, `audit_verify_ok: true`. In the **true 200-request mutating write soak** (`POST /v1/actions`, `20` workers, `docs/prod-soak-writes.json`): **`200/200` OK (`200` exact handler POSTs, `0` duplicates/lost, `0` budget violations)**, **`351.90 req/s`** (`0.5683 s` wall), `p50=54.333 ms`, `p95=69.595 ms`, `p99=74.106 ms`, `audit_verify_ok: true` (`601` audit entries).
+
+### 6.9 A29 (`c97ff79`) vs. A30 (Signing-Key Rotation, SOC2 Audit Export & Incremental Checkpointing)
+
+- **Key Rotation & SOC2 Export (`backend/actions.py`, `test_a30_security.py`):** Adds `policy_rules.key_id` + `FB_POLICY_SIGNING_KEYS` key-ring rotation (old rules stay verifiable under `k1`, new rules signed with `k2`, missing/removed key fails closed on startup) and operator-only `GET /v1/audit/export` returning the full verifiable chain from `GENESIS`.
+- **Writer Fencing (`docs/a30-writer-fencing.json`):** **`12/12` `fenced`** across both startup orders (`before`/`after`).
+- **Incremental Audit Checkpointing (`docs/a30-contention.json`, `docs/a30-startup.json`, ms):**
+  - **128-child reopen:** **`9.117 → 3.406 ms` (−62.6%, 2.68× faster!)**, recovering the A29 full-chain startup cost while preserving HMAC-authenticated tamper detection.
+  - 2 children: seq median `0.567 → 0.591` (+4.2%), burst p95 `7.210 → 8.055` (0.90×), reopen `1.902 → 2.407` (+26.6%).
+  - 100k ops: reopen `72.551 → 70.225` (−3.2%), res median `0.703 → 0.684` (−2.7%), res p95 `0.901 → 0.835` (−7.4%).
 
 ---
 

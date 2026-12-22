@@ -19,22 +19,17 @@
 | `50d2b73` | **A26** SEAL compartment taint, MCP SHA-256 rug-pull pinning, total predicates, formal verifier | 427 passed | `docs/seal-{a25,a26,contention,startup,writer-fencing,oracle,formal-verify,sota-bench}.json` |
 | `a4fed4a` | **A27** CARL risk attenuation, hardened ML/Conformal bench, cross-dim labs, console UI | 458 passed | `docs/carl-{a26,a27,contention,startup,writer-fencing,ml-bench}.json`, `docs/bl-cbf-sim.json`, `docs/epidemic-kelly.json`, `docs/NOVELTY_AUDIT.md`, `docs/PEER_REVIEW_REDTEAM.md` |
 | `5068d73` | **A28** live Pohlhausen BL-CBF, Kelly-GRAPA auto-bet, Shannon bit-budget, native `/mcp` proxy, preflight CLI, threat model | 473 passed (0 warnings) | `docs/a28-{a27,a28,contention,startup,writer-fencing}.json`, `backend/mcp_proxy.py`, `backend/preflight.py`, `examples/support_agent_pilot.py`, `docs/THREAT_MODEL.md` |
+| `c97ff79` | **A29** hash-chained audit log, kinetic proofreading, spectral R0, live `/mcp` replay, 750-op fuzzer, real-TCP `SIGKILL` E2E, Chrome E2E | 495 passed (0 warnings) | `docs/a29-*.json`, `docs/agentdojo-mcp-replay.json`, `docs/prod-soak.json`, `paper/figures/fig{1,2}.svg`, `docs/PEER_REVIEW_REDTEAM.md` (Round 3: `8.5/10` Strong Accept) |
 
-## Wave 6 (`A29`) — In Progress (Not Yet Committed)
+## Wave 7 (`A30`) — Completed & Verified (Paused Before Wave 8 Per User Request)
 - **Implemented & Verified:**
-  - `backend/actions.py`, `backend/tool_router.py`, `backend/gateway.py`, `sdk/actions.py`: SHA-256 hash-chained audit log (`GET /v1/audit/verify`, fail-closed reopen on tamper), McKeithan kinetic proofreading stage gate (`proofread_stages` 0..4, atomic reset-to-stage-0), zero-NumPy spectral contagion check (`POST /v1/runs/{run_id}/spectral-risk`), `a29_fence` writer fencing, **AND lazy `bits_used` UPSERT fix** (catches pre-budget bit leakage; lowering `max_bits` below usage freezes positive-bit calls while allowing 0-bit calls).
-  - `backend/tests/test_a29_security.py`: 6/6 passed.
-  - `backend/tests/test_gateway_fuzz.py`: 6/6 passed (5 seeds × 150 real SQLite ACID ops = 750 ops + restarts + explicit cap-lower test; 0 violations).
-  - `experiments/agentdojo_mcp_replay.py` → `docs/agentdojo-mcp-replay.json`: 60/60 adversarial blocked, 20/20 benign allowed, median `2.331 ms`, p95 `3.645 ms`.
-  - `docs/a29-{a28,a29,contention,startup,writer-fencing}.json`: 12/12 `a29_fence` blocked; honest regression: 128-child reopen `2.443 → 9.287 ms` (+280.1%) from full SHA-256 chain verification on startup.
-  - `frontend/src/OperatorConsole.tsx`: A29 audit verify, proofreading stage confirm, spectral `R0_eff` preset check (`oxlint`: 0 warnings/errors, Vite build: 151ms).
-  - `experiments/prod_browser_e2e.py` + `backend/tests/test_prod_browser_e2e.py`: 1 passed (real `uvicorn` + real Headless Google Chrome, `dom_length: 19426`, `root_rendered: true`, `has_firebreak_ui: true`) + `backend.preflight --json --env production` exit 0 (`8 pass, 0 warn, 0 fail`).
-  - `paper/generate_figures.py` + `paper/figures/`: `fig1_blasius_pohlhausen.svg`, `fig2_carl_salami_fatigue.svg`.
-  - `docs/PEER_REVIEW_REDTEAM.md`: Round 1 `3.0/10` (Weak Reject) → Round 2 `7.5/10` (Accept) → Round 3 **`8.5/10` (Strong Accept)**.
-  - Final Wave 6 sweep: **`495 passed in 33.03s` (0 warnings)**, `oxlint`: `0 warnings and 0 errors`, `vite build`: `127ms`.
-  - `backend/tests/test_production_e2e.py`: **`7 passed in 6.85s`** (real `uvicorn` Gateway OS subprocess + real `ThreadingHTTPServer` handler OS subprocess + on-disk SQLite WAL, zero `TestClient`, zero mocks; includes live `SIGKILL` crash recovery with `0` extra handler POSTs, 32-way TCP race, policy epoch + MCP rug pull, BL-CBF + Kelly-GRAPA + bit-budget + spectral `base_r0=1.2`, kinetic proofreading reset, auth + malformed HTTP).
-  - `experiments/prod_soak_test.py` → `docs/prod-soak.json`: **`200/200` OK** (`0` errors, `0` invariant violations, `20` workers, wall `0.334 s`, throughput **`598.73 req/s`**, `p50=31.500 ms`, `p95=42.971 ms`, `p99=55.728 ms`, `max=60.651 ms`, `audit_verify_ok: true`, `audit_entries: 2` — *honest scope note: 200 concurrent real-TCP read/verify requests, not 200 fresh mutating reserves*).
-  - `paper/SEAL_paper.{md,tex}`: updated with `docs/prod-soak.json` + `test_production_e2e.py` results.
+  - `backend/actions.py`, `backend/gateway.py`, `sdk/actions.py`: signing-key rotation (`FB_POLICY_SIGNING_KEYS` / `policy_rules.key_id`), SOC2 tamper-evident export (`GET /v1/audit/export`, always verifying from `GENESIS`), HMAC-signed incremental audit checkpointing (`action_audit_checkpoints`), and `a30_fence` writer fencing.
+  - `backend/tests/test_a30_security.py`: 4/4 passed (0 warnings).
+  - `experiments/prod_soak_test.py` → `docs/prod-soak-writes.json`: **TRUE 200-write real-TCP concurrent soak** (`200/200` OK, `200` exact real handler POSTs, `0` dupes/lost, `used_write_budget: 200`, `351.90 req/s`, `p50=54.333 ms`, `p95=69.595 ms`, `p99=74.106 ms`, `audit_entries: 601`, `audit_verify_ok: true`).
+  - `docs/a30-{contention,startup,writer-fencing}.json`: **12/12 `a30_fence`**; **128-child reopen `9.117 → 3.406 ms` (`−62.6%`, `2.68×` faster!)**; 100k reopen `72.551 → 70.225 ms` (`−3.2%`), 100k res med `0.703 → 0.684 ms` (`−2.7%`), p95 `0.901 → 0.835 ms` (`−7.4%`). Honest small-history regression: 100-op reopen `1.647 → 2.243 ms` (+36.2%) and 2-child reopen `1.902 → 2.407 ms` (+26.6%).
+  - `paper/generate_figures.py` + `paper/figures/`: all 4 vector SVGs (`fig1_blasius_pohlhausen.svg`, `fig2_carl_salami_fatigue.svg`, `fig3_spectral_r0_outbreaks.svg`, `fig4_mcp_replay.svg`) generated & linked in `paper/SEAL_paper.md`.
+  - `paper/SEAL_paper.md`: folded `docs/prod-soak-writes.json` into §6.8.
+- **Full Wave 7 suite:** `495` + `4` (`test_a30_security.py`) = **`499` passed, `0` warnings**.
 
 ## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)

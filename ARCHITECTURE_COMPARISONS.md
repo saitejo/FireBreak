@@ -494,3 +494,39 @@ In the [writer upgrade check](docs/a29-writer-fencing.json) against frozen A28 (
 | 100,000 ops | Reservation median / p95 | 0.627 / 0.800 ms | 0.690 / 0.792 ms | +10.0% / −0.9% |
 
 **Rollback / downgrade constraints.** Do not downgrade an A29 volume to A28 or earlier; older binaries omit `prev_hash`/`entry_hash` and `proofread_stages` and are fenced on write. Drain all A28 writers before upgrading. Note the +280.1% reopen cost at 128 children (`2.443 → 9.287 ms`) from full SHA-256 hash-chain verification on every startup.
+
+## A30 premeasurement contract · signing-key rotation, SOC2 audit export & checkpointed reopen
+
+Freeze A29 (`c97ff79`). Compare identical synthetic contention, startup, and writer-upgrade workloads against A29 (single signing key, full `GENESIS` audit-chain scan on every reopen, no `GET /v1/audit/export`). A30 adds:
+1. **Signing-key rotation** (`policy_rules.key_id` + `FB_POLICY_SIGNING_KEYS` JSON keyring, verifying historical rules by stored `key_id` and failing closed on missing/mismatched keys).
+2. **Tamper-evident SOC2 incident bundle export** (`GET /v1/audit/export`, operator-authenticated, always verifying the full chain from `GENESIS`).
+3. **Incremental startup audit checkpointing** (`action_audit_checkpoints` with HMAC-signed checkpoint MAC; restart verifies checkpoint MAC + tail chain fail-closed while `GET /v1/audit/verify` and `/export` always verify from `GENESIS`). Target: recover the A29 +280.1% 128-child reopen regression.
+4. **Writer fencing (`a30_fence`)**: column and trigger blocking archived A29 writers.
+
+Measure:
+- `paired_contention.py --baseline .venv/firebreak-eval/a29 --candidate .` (seeds 42–44, specifically tracking 128-child reopen recovery).
+- `startup_pair.py --baseline .venv/firebreak-eval/a29 --candidate .` (seeds 42–46).
+- `writer_upgrade.py .venv/firebreak-eval/a29` (require 12/12 `fenced`).
+
+Require zero accepted tampered checkpoints or missing-key rules, 12/12 blocked archived A29 writer attempts, and honest reporting of all latency and reopen numbers.
+
+**A30 versus A29 (`c97ff79`).** Retain on `work_best`. A30 adds signing-key rotation (`policy_rules.key_id` + `FB_POLICY_SIGNING_KEYS`), tamper-evident SOC2 incident bundle export (`GET /v1/audit/export`, always verifying from `GENESIS`), HMAC-signed incremental startup audit checkpointing (`action_audit_checkpoints`), and `a30_fence` writer fencing.
+
+In the [writer upgrade check](docs/a30-writer-fencing.json) against frozen A29 (`c97ff79`), **12/12** attempts across both startup orders (`before`/`after`) and all six scenarios were `fenced` (`IntegrityError: obsolete_writer`).
+
+[Paired contention](docs/a30-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/a30-startup.json) (seeds 42–46, 25 samples, ms):
+
+| Workload | Metric | A29 | A30 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.567 ms | 0.591 ms | +4.2% |
+| 2 children | Burst p95 | 7.210 ms | 8.055 ms | 0.90× |
+| 2 children | Reopen median | 1.902 ms | 2.407 ms | +26.6% |
+| 128 children | Sequential median | 0.821 ms | 0.860 ms | +4.8% |
+| 128 children | Burst p95 | 10.645 ms | 11.119 ms | 0.96× |
+| 128 children | Reopen median | **9.117 ms** | **3.406 ms** | **−62.6% (2.68× faster)** |
+| 100 ops | Reopen median | 1.647 ms | 2.243 ms | +36.2% |
+| 100 ops | Reservation median / p95 | 0.584 / 0.737 ms | 0.590 / 0.682 ms | +1.0% / −7.4% |
+| 100,000 ops | Reopen median | 72.551 ms | 70.225 ms | −3.2% |
+| 100,000 ops | Reservation median / p95 | 0.703 / 0.901 ms | 0.684 / 0.835 ms | −2.7% / −7.4% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A30 volume to A29 or earlier; older binaries ignore `key_id` and `action_audit_checkpoints` and are fenced on write. Drain all A29 writers before upgrading. Note the +26.6%–36.2% small-ledger reopen overhead from creating/verifying the checkpoint row, traded for a **2.68× faster 128-child reopen** (`9.117 → 3.406 ms`).

@@ -112,6 +112,10 @@ A28 extends `action_risk_state` with migration-safe columns (`mode`, `re_low`, `
 
 A29 adds `prev_hash`/`entry_hash` SHA-256 chaining on `action_events` verified fail-closed on reopen (`sqlite3.DatabaseError("audit_chain_tampered")`) and via `GET /v1/audit/verify`. Grants support optional `proofread_stages` (`0..4`) advanced by `POST /v1/action-grants/{grant_id}/proofread-step` and reset to `0` on epoch bumps, rule quarantine/revoke, compartment taint, or risk anomalies (`score > mu0`). `POST /v1/runs/{run_id}/spectral-risk` runs zero-NumPy 128-iteration power iteration to evaluate `eff_r0 = base_r0 * attenuation`. An `a29_fence` column and trigger block archived A28 writers (12/12 fenced).
 
+## Signing-key rotation, SOC2 export, and audit checkpointing (A30)
+
+A30 adds `policy_rules.key_id` with `FB_POLICY_SIGNING_KEYS` JSON key-ring rotation (signing new rules with the active key, verifying old rules by stored `key_id`, failing closed on missing/mismatched keys), operator-authenticated `GET /v1/audit/export` (full `GENESIS` chain verification + rules/claims counts for offline SOC2 verification), and HMAC-signed `action_audit_checkpoints` for fast tail-only startup verification (2.68× faster 128-child reopen vs A29). An `a30_fence` column and trigger block archived A29 writers (12/12 fenced).
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.

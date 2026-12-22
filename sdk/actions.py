@@ -270,6 +270,15 @@ class PolicyOperatorClient(_Client):
             raise GatewayError(f"Gateway returned HTTP {response.status_code}")
         return response.json()
 
+    def export_audit(self):
+        try:
+            response = self._http.get("/v1/audit/export")
+        except Exception:
+            raise GatewayError("Gateway request failed") from None
+        if not 200 <= response.status_code < 300:
+            raise GatewayError(f"Gateway returned HTTP {response.status_code}")
+        return response.json()
+
     def proofread_step(self, grant_id, *, reviewer):
         return self._post(
             f"/v1/action-grants/{_identifier(grant_id)}/proofread-step",

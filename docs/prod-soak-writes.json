@@ -1,0 +1,21 @@
+{
+  "workload": "200_concurrent_mutating_writes",
+  "n_requests": 200,
+  "max_workers": 20,
+  "ok_count": 200,
+  "error_count": 0,
+  "handler_posts": 200,
+  "duplicates_or_lost": 0,
+  "used_write_budget": 200,
+  "wall_seconds": 0.5683,
+  "throughput_rps": 351.9,
+  "latency_ms": {
+    "p50": 54.333,
+    "p95": 69.595,
+    "p99": 74.106,
+    "max": 77.59
+  },
+  "audit_verify_ok": true,
+  "audit_entries": 601,
+  "invariant_violations": 0
+}

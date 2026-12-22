@@ -152,7 +152,7 @@ def fig3_spectral_r0_outbreaks() -> None:
         return
     data = json.loads(path.read_text(encoding="utf-8"))
     epi = data.get("epidemiology", {})
-    n128 = epi.get("N_128", epi.get("128", {}))
+    n128 = epi.get("graph_sizes", {}).get("128", epi.get("N_128", epi.get("128", {})))
     if not n128:
         return
     items = [
@@ -190,7 +190,7 @@ def fig4_mcp_replay() -> None:
     if not path.exists():
         return
     data = json.loads(path.read_text(encoding="utf-8"))
-    summary = data.get("summary", {})
+    summary = data.get("systems", data.get("summary", {}))
     items = [
         ("Unguarded MCP", "unguarded_mcp", "#dc2626"),
         ("RBAC-Only MCP", "rbac_only_mcp", "#f59e0b"),

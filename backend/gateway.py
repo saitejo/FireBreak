@@ -371,6 +371,10 @@ def create_app(env=None, *, transport=None):
         def verify_audit_chain():
             return app.state.actions.verify_audit_chain(workspace)
 
+        @app.get("/v1/audit/export", dependencies=[Depends(reviewer)])
+        def export_audit():
+            return app.state.actions.export_audit(workspace)
+
         @app.post("/v1/action-grants/{grant_id}/proofread-step", dependencies=[Depends(reviewer)])
         def proofread_step(grant_id: Identifier, body: ProofreadStep):
             return app.state.actions.proofread_step(workspace, grant_id, reviewer=body.reviewer)

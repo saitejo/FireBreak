@@ -100,6 +100,11 @@ def _audit_hash(prev_hash, workspace, event, reason, grant_id, operation_id, tim
     return hashlib.sha256(payload).hexdigest()
 
 
+def _checkpoint_mac(key_bytes, workspace, seq, entry_hash):
+    payload = json.dumps([workspace, seq, entry_hash], ensure_ascii=False, separators=(",", ":")).encode()
+    return hmac.new(key_bytes, payload, hashlib.sha256).hexdigest()
+
+
 def _spectral_radius(matrix):
     if type(matrix) is not list or not (1 <= len(matrix) <= 16):
         raise Denied("invalid_matrix")
@@ -237,6 +242,12 @@ CREATE TABLE IF NOT EXISTS action_policy (
 CREATE TABLE IF NOT EXISTS action_policy_keys (
  name TEXT PRIMARY KEY NOT NULL,
  key_hex TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS action_audit_checkpoints (
+ workspace TEXT PRIMARY KEY NOT NULL,
+ seq INTEGER NOT NULL,
+ entry_hash TEXT NOT NULL,
+ checkpoint_mac TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS policy_epochs (
  workspace TEXT PRIMARY KEY NOT NULL,
@@ -513,6 +524,14 @@ def _install_writer_fence(db):
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
                       END""")
+        if "a30_fence" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN a30_fence INTEGER")
+        _ensure_trigger(db, f"a30_fence_{table}_v1",
+                        f"""CREATE TRIGGER a30_fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.a30_fence IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
         _ensure_trigger(db, f"fence_{table}_v1",
@@ -606,8 +625,11 @@ def _rule_signature(key_bytes, workspace, rule_id, supersedes_rule_id, derived_f
     return hmac.new(key_bytes, canonical, hashlib.sha256).hexdigest()
 
 
-def _install_policy_epochs(db, signing_key):
+def _install_policy_epochs(db, signing_key, key_ring=None):
     grant_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_grants)")}
+    rule_cols = {r["name"] for r in db.execute("PRAGMA table_info(policy_rules)")}
+    if "key_id" not in rule_cols:
+        db.execute("ALTER TABLE policy_rules ADD COLUMN key_id TEXT")
     if "policy_epoch" not in grant_cols:
         db.execute("ALTER TABLE action_grants ADD COLUMN policy_epoch INTEGER NOT NULL DEFAULT 1")
     if "rule_ids" not in grant_cols:
@@ -638,27 +660,57 @@ def _install_policy_epochs(db, signing_key):
         db.execute("ALTER TABLE action_events ADD COLUMN prev_hash TEXT")
     if "entry_hash" not in event_cols:
         db.execute("ALTER TABLE action_events ADD COLUMN entry_hash TEXT")
-    # Backfill legacy events lacking hashes once, then verify the entire chain fail-closed.
-    heads = {}
-    for row in db.execute(
-        """SELECT seq,workspace,event,reason,grant_id,operation_id,timestamp,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash
-           FROM action_events ORDER BY seq ASC"""
-    ):
-        ws = row["workspace"]
-        expected_prev = heads.get(ws, "GENESIS")
-        expected_entry = _audit_hash(
-            expected_prev, ws, row["event"], row["reason"], row["grant_id"],
-            row["operation_id"], row["timestamp"], row["policy_epoch"],
-            row["rule_ids"], row["gate_decision"],
-        )
-        if row["prev_hash"] is None and row["entry_hash"] is None:
-            db.execute("UPDATE action_events SET prev_hash=?, entry_hash=? WHERE seq=?",
-                       (expected_prev, expected_entry, row["seq"]))
-            heads[ws] = expected_entry
-        else:
-            if row["prev_hash"] != expected_prev or row["entry_hash"] != expected_entry:
+    # Verify incremental audit checkpoints (MAC + tail chain) when present; otherwise full scan & seed.
+    workspaces = [r[0] for r in db.execute("SELECT DISTINCT workspace FROM action_events")]
+    checkpoints = {
+        r["workspace"]: r
+        for r in db.execute("SELECT workspace, seq, entry_hash, checkpoint_mac FROM action_audit_checkpoints")
+    }
+    for ws in workspaces:
+        cp = checkpoints.get(ws)
+        if cp is not None:
+            expected_mac = _checkpoint_mac(signing_key, ws, cp["seq"], cp["entry_hash"])
+            if not hmac.compare_digest(expected_mac, cp["checkpoint_mac"]):
                 raise sqlite3.DatabaseError("audit_chain_tampered")
-            heads[ws] = row["entry_hash"]
+            anchor = db.execute(
+                "SELECT entry_hash FROM action_events WHERE workspace=? AND seq=?",
+                (ws, cp["seq"]),
+            ).fetchone()
+            if anchor is None or anchor[0] != cp["entry_hash"]:
+                raise sqlite3.DatabaseError("audit_chain_tampered")
+            start_seq = cp["seq"]
+            prev_hash = cp["entry_hash"]
+        else:
+            start_seq = 0
+            prev_hash = "GENESIS"
+        last_seq = start_seq
+        for row in db.execute(
+            """SELECT seq,event,reason,grant_id,operation_id,timestamp,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash
+               FROM action_events WHERE workspace=? AND seq>? ORDER BY seq ASC""",
+            (ws, start_seq),
+        ):
+            expected_entry = _audit_hash(
+                prev_hash, ws, row["event"], row["reason"], row["grant_id"],
+                row["operation_id"], row["timestamp"], row["policy_epoch"],
+                row["rule_ids"], row["gate_decision"],
+            )
+            if row["prev_hash"] is None and row["entry_hash"] is None:
+                db.execute("UPDATE action_events SET prev_hash=?, entry_hash=? WHERE seq=?",
+                           (prev_hash, expected_entry, row["seq"]))
+                prev_hash = expected_entry
+            else:
+                if row["prev_hash"] != prev_hash or row["entry_hash"] != expected_entry:
+                    raise sqlite3.DatabaseError("audit_chain_tampered")
+                prev_hash = row["entry_hash"]
+            last_seq = row["seq"]
+        if last_seq > start_seq:
+            mac = _checkpoint_mac(signing_key, ws, last_seq, prev_hash)
+            db.execute(
+                """INSERT INTO action_audit_checkpoints(workspace,seq,entry_hash,checkpoint_mac)
+                   VALUES(?,?,?,?)
+                   ON CONFLICT(workspace) DO UPDATE SET seq=?, entry_hash=?, checkpoint_mac=?""",
+                (ws, last_seq, prev_hash, mac, last_seq, prev_hash, mac),
+            )
     risk_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_risk_state)")}
     for col, spec in (
         ("mode", "TEXT NOT NULL DEFAULT 'power_law'"),
@@ -680,8 +732,15 @@ def _install_policy_epochs(db, signing_key):
     rules = db.execute("SELECT * FROM policy_rules").fetchall()
     by_key = {}
     for row in rules:
+        kid = row["key_id"]
+        if kid is not None:
+            if not key_ring or kid not in key_ring:
+                raise sqlite3.DatabaseError("tampered policy rule signature")
+            rule_key = key_ring[kid]
+        else:
+            rule_key = signing_key
         expected = _rule_signature(
-            signing_key, row["workspace"], row["rule_id"],
+            rule_key, row["workspace"], row["rule_id"],
             row["supersedes_rule_id"], row["derived_from_rule_id"],
             row["incident_id"], row["source_doc"], row["approver"],
             row["session_id"], row["payload_json"], row["created_at"],
@@ -716,11 +775,25 @@ class ActionLedger:
         self._writer_db = None
         self._finalizer = None
         self._policy_key = None
+        self._key_ring = {}
+        self._active_key_id = None
         with self._connection() as db:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             try:
-                if policy_signing_key is not None:
+                if os.environ.get("FB_POLICY_SIGNING_KEYS"):
+                    try:
+                        ring_cfg = json.loads(os.environ["FB_POLICY_SIGNING_KEYS"])
+                        active = ring_cfg["active"]
+                        keys_map = ring_cfg["keys"]
+                        if type(active) is not str or type(keys_map) is not dict or active not in keys_map:
+                            raise ValueError("invalid key ring")
+                        self._key_ring = {k: v.encode() for k, v in keys_map.items()}
+                        self._active_key_id = active
+                        raw_key = self._key_ring[active]
+                    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                        raise sqlite3.DatabaseError("invalid policy signing keys") from exc
+                elif policy_signing_key is not None:
                     raw_key = policy_signing_key if isinstance(policy_signing_key, bytes) else policy_signing_key.encode()
                 elif os.environ.get("FB_POLICY_SIGNING_KEY"):
                     raw_key = os.environ["FB_POLICY_SIGNING_KEY"].encode()
@@ -752,7 +825,7 @@ class ActionLedger:
                 _verify_totals(db)
                 _verify_budget_limits(db)
                 _install_delegation(db)
-                _install_policy_epochs(db, self._policy_key)
+                _install_policy_epochs(db, self._policy_key, self._key_ring)
                 _install_writer_fence(db)
                 if require_intent:
                     db.execute("INSERT OR IGNORE INTO action_policy VALUES('require_intent')")
@@ -832,7 +905,7 @@ class ActionLedger:
             policy_epoch, rule_ids, gate_decision,
         )
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,a29_fence,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,1,1,?,?,?,?,?)",
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,a29_fence,a30_fence,policy_epoch,rule_ids,gate_decision,prev_hash,entry_hash) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,1,1,1,?,?,?,?,?)",
             (workspace, event, reason, grant_id, operation_id, ts, run_id, parent_run_id, WRITER_EPOCH,
              policy_epoch, rule_ids, gate_decision, prev_hash, entry_hash),
         )
@@ -1217,8 +1290,15 @@ class ActionLedger:
         return new_epoch
 
     def _verify_rule_signature(self, row):
+        kid = row["key_id"]
+        if kid is not None:
+            if not self._key_ring or kid not in self._key_ring:
+                raise Denied("rule_tampered")
+            key_bytes = self._key_ring[kid]
+        else:
+            key_bytes = self._policy_key
         expected = _rule_signature(
-            self._policy_key, row["workspace"], row["rule_id"],
+            key_bytes, row["workspace"], row["rule_id"],
             row["supersedes_rule_id"], row["derived_from_rule_id"],
             row["incident_id"], row["source_doc"], row["approver"],
             row["session_id"], row["payload_json"], row["created_at"],
@@ -1291,10 +1371,10 @@ class ActionLedger:
             )
             db.execute(
                 """INSERT INTO policy_rules(workspace,rule_id,status,policy_epoch,supersedes_rule_id,derived_from_rule_id,
-                   incident_id,source_doc,approver,session_id,payload_json,signature,created_at)
-                   VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?)""",
+                   incident_id,source_doc,approver,session_id,payload_json,signature,created_at,key_id)
+                   VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?)""",
                 (workspace, rule_id, epoch, supersedes_rule_id, derived_from_rule_id,
-                 incident_id, source_doc, approver, session_id, payload_json, sig, now),
+                 incident_id, source_doc, approver, session_id, payload_json, sig, now, self._active_key_id),
             )
             claim_id = secrets.token_hex(16)
             db.execute(
@@ -1355,6 +1435,35 @@ class ActionLedger:
                 return {
                     "workspace": workspace, "ok": True, "entries": entries,
                     "head_hash": prev_hash, "broken_seq": None,
+                }
+            finally:
+                db.rollback()
+
+    def export_audit(self, workspace):
+        _id(workspace)
+        audit_verify = self.verify_audit_chain(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                epoch = self._current_epoch(db, workspace)
+                events = [dict(row) for row in db.execute(
+                    "SELECT * FROM action_events WHERE workspace=? ORDER BY seq ASC",
+                    (workspace,),
+                )]
+                rules_count = db.execute(
+                    "SELECT count(*) FROM policy_rules WHERE workspace=?", (workspace,)
+                ).fetchone()[0]
+                claims_count = db.execute(
+                    "SELECT count(*) FROM policy_incident_claims WHERE workspace=?", (workspace,)
+                ).fetchone()[0]
+                return {
+                    "workspace": workspace,
+                    "exported_at": int(time.time()),
+                    "policy_epoch": epoch,
+                    "audit_verify": audit_verify,
+                    "events": events,
+                    "rules_count": rules_count,
+                    "claims_count": claims_count,
                 }
             finally:
                 db.rollback()
@@ -1709,7 +1818,7 @@ class ActionLedger:
                         raise Denied("policy_epoch_stale")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,a29_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1,1,1)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence,a28_fence,a29_fence,a30_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1,1,1,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
                  WRITER_EPOCH, intent, grant["effect_units"]),
             )

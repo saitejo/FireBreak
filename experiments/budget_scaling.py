@@ -52,6 +52,9 @@ def seed(path, count, samples):
         if any(row[1] == "a29_fence" for row in db.execute("PRAGMA table_info(action_operations)")):
             column += ",a29_fence"
             value += ",1"
+        if any(row[1] == "a30_fence" for row in db.execute("PRAGMA table_info(action_operations)")):
+            column += ",a30_fence"
+            value += ",1"
         db.executemany(
             f"""INSERT INTO action_operations
                (operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect{column})
