@@ -114,6 +114,9 @@ def create_app(env=None, *, transport=None):
         if not re.fullmatch(ID_PATTERN, workspace):
             raise RuntimeError("Configure FB_WORKSPACE")
         tools = registry(env.get("FB_TOOLS", "{}"))
+        intent_required = env.get("FB_REQUIRE_ACTION_INTENT", "no")
+        if intent_required not in ("yes", "no") or (intent_required == "yes" and not tools):
+            raise RuntimeError("Set FB_REQUIRE_ACTION_INTENT to yes or no for tool gateways")
         required = env.get("FB_REQUIRE_RUN_BUDGET", "no")
         if required not in ("yes", "no") or (required == "yes" and not tools):
             raise RuntimeError("Set FB_REQUIRE_RUN_BUDGET to yes or no for tool gateways")
@@ -165,7 +168,8 @@ def create_app(env=None, *, transport=None):
             yield
         else:
             if tools:
-                app.state.actions = ActionLedger(str(root / "actions.db"), require_budget=required == "yes")
+                app.state.actions = ActionLedger(str(root / "actions.db"), require_budget=required == "yes",
+                                                 require_intent=intent_required == "yes")
             if key:
                 app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
                 app.state.stripe = StripeRefunds(key, transport=transport)
@@ -318,9 +322,11 @@ def create_app(env=None, *, transport=None):
             if body.tool not in tools or body.agent not in agents or not now < body.expires_at <= now + 86400:
                 raise HTTPException(422, "invalid_action_scope")
             handler = tools[body.tool]
+            if "intent_id" in body.model_fields_set and body.intent_id is None:
+                raise HTTPException(422, "invalid_intent")
             handler.verify_units(body.arguments, body.units_per_call)
             return app.state.actions.issue(workspace, binding=handler.binding(body.arguments),
-                                           require_budget=handler.unit_field is not None,
+                                           require_budget=handler.unit_field is not None, effect=handler.effect,
                                            **body.model_dump(exclude={"arguments"}))
 
         @app.post("/v1/action-runs", dependencies=[Depends(trusted)])

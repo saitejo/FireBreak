@@ -9,6 +9,7 @@ import statistics
 import tempfile
 import time
 
+from backend import actions
 from backend.actions import ActionLedger
 
 
@@ -32,7 +33,7 @@ def seed(path, count, samples):
     with sqlite3.connect(path) as db:
         db.execute("BEGIN IMMEDIATE")
         epoch = any(row[1] == "writer_epoch" for row in db.execute("PRAGMA table_info(action_operations)"))
-        column, value = (",writer_epoch", ",1") if epoch else ("", "")
+        column, value = (",writer_epoch", f",{getattr(actions, 'WRITER_EPOCH', 1)}") if epoch else ("", "")
         db.executemany(
             f"""INSERT INTO action_operations
                (operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect{column})

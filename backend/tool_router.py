@@ -25,6 +25,7 @@ class ActionGrant(Action):
     agent: str = Field(pattern=IDENT)
     expires_at: int
     max_calls: int = Field(ge=1, le=1000)
+    intent_id: str | None = Field(default=None, pattern=IDENT)
     units_per_call: int = Field(default=1, ge=1, le=1_000_000)
 
 

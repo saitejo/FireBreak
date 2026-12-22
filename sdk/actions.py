@@ -80,7 +80,7 @@ class ActionIssuerClient(_Client):
             raise GatewayError("Invalid run budget response")
         return body
 
-    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1):
+    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None):
         if type(max_calls) is not int or not 1 <= max_calls <= 1000:
             raise ValueError("Invalid max_calls")
         if type(units_per_call) is not int or not 1 <= units_per_call <= 1_000_000:
@@ -91,11 +91,17 @@ class ActionIssuerClient(_Client):
         body = dict(grant_id=_identifier(grant_id), agent=_identifier(agent),
                     run_id=_identifier(run_id), tool=_tool(tool), arguments=_arguments(arguments),
                     expires_at=_positive(expires_at), max_calls=_positive(max_calls))
+        if intent_id is not None:
+            body["intent_id"] = _identifier(intent_id)
+            if max_calls != 1:
+                raise ValueError("Intent grants require max_calls=1")
         if units_per_call != 1:
             body["units_per_call"] = units_per_call
         result = self._post("/v1/action-grants", body)
         public = {k: v for k, v in body.items() if k != "arguments"}
         if any(type(result.get(k)) is not type(v) or result[k] != v for k, v in public.items()):
+            raise GatewayError("Invalid action grant response")
+        if intent_id is None and result.get("intent_id") is not None:
             raise GatewayError("Invalid action grant response")
         if units_per_call == 1 and "units_per_call" in result:
             if type(result["units_per_call"]) is not int or result["units_per_call"] != 1:

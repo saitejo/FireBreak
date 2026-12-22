@@ -46,7 +46,7 @@ def test_older_mutations_rollback_on_event_failure(tmp_path):
     assert ActionLedger(path).run_state("ws", "root")["used"]["write"] == 1
 
 
-@pytest.mark.parametrize("epoch", [None, 0, 2])
+@pytest.mark.parametrize("epoch", [None, 0, 1, 3])
 def test_stale_operation_sql_cannot_reach_totals(tmp_path, epoch):
     path = tmp_path / "ledger.db"
     ledger = ActionLedger(path)

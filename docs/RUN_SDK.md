@@ -84,3 +84,22 @@ with ActionIssuerClient(os.environ["FIREBREAK_URL"], os.environ["FIREBREAK_ISSUE
 ```
 
 The parent budget covers its own reservations and all child reservations. Each child also has its own limits. Private-read generation for external approval is group-wide across the parent and children. A parent stop covers the children. A child stop applies only to that child. Independent roots remain separate. These controls cannot cancel already dispatched work. Trusted issuers must assign related work to the same group and avoid creating independent roots to bypass limits.
+
+## Cross-grant action intents
+
+A20 lets a trusted issuer link grants for one intended write or external action with an `intent_id`. Set `FB_REQUIRE_ACTION_INTENT=yes` to require this identifier for writes and external actions, including grants issued before the setting was enabled. Existing grants without an intent cannot make fresh reservations under that setting.
+
+```python
+with ActionIssuerClient(os.environ["FIREBREAK_URL"], os.environ["FIREBREAK_ISSUER_TOKEN"]) as issuer:
+    grant = issuer.issue(
+        grant_id=approved_grant_id, agent="support", run_id=approved_run_id,
+        tool="email.send", arguments=approved_arguments,
+        expires_at=approved_expiry, max_calls=1, intent_id=business_intent_id,
+    )
+```
+
+Use the same durable intent ID for grants representing the same business action, even across runs or agents. Linked grants in a workspace must agree on the exact handler binding and units. An intent grant permits one call. The first grant to reserve wins. A later fresh reservation on another linked grant is rejected even after reconciliation. The other grant cannot retrieve the first grant's result.
+
+The issuer must derive intent identity from trusted business records. A new intent ID for the same action can bypass this deduplication boundary. Keep provider-side idempotency and independent reconciliation. The agent API remains unchanged and never chooses the intent ID at execution time.
+
+Strict intent enforcement is persisted per actions database. Clearing the environment setting cannot disable a previous opt-in. Reconcile old unkeyed work before migrating. See [intent safety and recovery](INTENTS.md) and the [deployment procedure](../deploy/README.md).

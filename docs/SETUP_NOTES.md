@@ -88,3 +88,16 @@ done
 ```
 
 The A17 reference treats the two children as independent runs. In A18 and A19 they are linked at creation. All three receive the same action arguments and local caps. The later mixed-writer study counts ledger reservations, grant issues and approvals. It does not attempt remote effects.
+
+## A20 business action identity
+
+```sh
+mkdir -p .venv/bench-a19
+git archive 40e0df4 backend | tar -x -C .venv/bench-a19
+PYTHONPATH=.venv/bench-a19:. .venv/bin/python experiments/intent_trace.py
+.venv/bin/python -m experiments.intent_trace
+.venv/bin/python -m experiments.writer_upgrade .venv/bench-a19
+.venv/bin/python -m pytest -q backend/tests/test_intent*.py
+```
+
+All effect traces use isolated databases and synthetic handlers. Duplicate counts are handler POSTs above the number of distinct intended business actions. The identifier is provided only on versions supporting it.
