@@ -229,3 +229,21 @@ class PolicyOperatorClient(_Client):
 
     def bump_policy_epoch(self):
         return self._post("/v1/policy/epoch/bump", {})
+
+    def set_risk_policy(self, run_id, *, tau0, gamma):
+        return self._post(f"/v1/runs/{_identifier(run_id)}/risk-policy", {"tau0": tau0, "gamma": gamma})
+
+    def record_risk_signal(self, run_id, *, score, mu0, bet):
+        return self._post(f"/v1/runs/{_identifier(run_id)}/risk-signal", {"score": score, "mu0": mu0, "bet": bet})
+
+    def set_fatigue(self, run_id, *, fatigue):
+        return self._post(f"/v1/runs/{_identifier(run_id)}/fatigue", {"fatigue": fatigue})
+
+    def get_risk_state(self, run_id):
+        try:
+            response = self._http.get(f"/v1/runs/{_identifier(run_id)}/risk-state")
+        except Exception:
+            raise GatewayError("Gateway request failed") from None
+        if not 200 <= response.status_code < 300:
+            raise GatewayError(f"Gateway returned HTTP {response.status_code}")
+        return response.json()

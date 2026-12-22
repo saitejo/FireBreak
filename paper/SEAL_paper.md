@@ -1,7 +1,7 @@
-# Conservation Is All You Need: Semiring Effect-Authority Lattices (SEAL) for Provably Safe Multi-Agent Execution
+# Conservation Is All You Need: Semiring Effect-Authority Lattices and Anytime Risk Attenuation (`SEAL+CARL`) for Provably Safe Multi-Agent Execution
 
 **Authors:** Firebreak Systems Research  
-**Artifact:** Firebreak (`work_best`, baseline A25 `d7c1359`, candidate A26 SEAL)
+**Artifact:** Firebreak (`work_best`, baseline A25 `d7c1359`, A26 SEAL `50d2b73`, candidate A27 CARL)
 
 ---
 
@@ -9,7 +9,7 @@
 
 Autonomous AI agents increasingly execute irreversible tool calls across payment, ticketing, and enterprise APIs via protocols such as the Model Context Protocol (MCP). Existing agent gateways rely on *stateless* per-request policy engines (e.g., CEL, Cedar, OPA), heuristic prompt-injection scanners, or signed plan tokens without transactional state. Consequently, they fail under real-world distributed systems faults: TOCTOU races, network retries after lost receipts, cross-grant overspend, policy-epoch drift during live runs, MCP tool-schema rug pulls, and compound private-read-followed-by-external-send exfiltration.
 
-We present **SEAL (Semiring Effect-Authority Lattices)**, a deterministic pre-action authorization model and ACID conservation ledger implemented in **Firebreak**. SEAL models execution authority as a product lattice $\mathcal{L} = \mathcal{C} \times \mathcal{T} \times \mathcal{I} \times \mathcal{P} \times \mathcal{S}$ combining compartment-indexed taint ($\mathcal{C}$), monotonic temporal/budget conservation ($\mathcal{T}$), exact idempotency and intent lineage ($\mathcal{I}$), HMAC-signed policy epochs with rule-supersession graphs ($\mathcal{P}$), and pinned MCP tool schemas with total linear-time argument predicates ($\mathcal{S}$). We state and prove five formal theorems covering conservation under concurrency, non-interference across compartments, policy-epoch monotonicity, rug-pull resistance, and fail-closed writer fencing, and ground the design in a single-file SQLite WAL `BEGIN IMMEDIATE` reference implementation. Across paired A24-vs-A25 ablations, Firebreak eliminates all 16/16 concurrent stale-epoch admissions while holding 100k-operation reservation p95 latency to `0.789 ms`. *(A26 SEAL oracle and paired A25-vs-A26 latency numbers will be populated from `docs/seal-oracle.json` and `docs/seal-*.json` upon completion of `@bench-prep`'s run.)*
+We present **SEAL+CARL** (**Semiring Effect-Authority Lattices** coupled with **Conservation-Coupled Anytime Risk Lattices**), a deterministic pre-action authorization model and ACID conservation ledger implemented in **Firebreak**. SEAL models execution authority as a product lattice $\mathcal{L} = \mathcal{C} \times \mathcal{T} \times \mathcal{I} \times \mathcal{P} \times \mathcal{S}$ combining compartment-indexed taint ($\mathcal{C}$), monotonic temporal/budget conservation ($\mathcal{T}$), exact idempotency and intent lineage ($\mathcal{I}$), HMAC-signed policy epochs with rule-supersession graphs ($\mathcal{P}$), and pinned MCP tool schemas with total linear-time argument predicates ($\mathcal{S}$). CARL couples an anytime betting e-process ($M_t$) and human reviewer fatigue ($F_t$) directly into the ledger via continuous monotone **Wealth-to-Headroom Attenuation** $B_{\text{eff}}(t) = \lfloor B_{\text{hard}} \cdot A(M_t, F_t) \rfloor \le B_{\text{hard}}$. We state an impossibility observation (**Theorem 0**, a Two Generals/FLP specialization for lossy non-idempotent tool calls), prove five core theorems (**Theorems 1–5**), and establish three CARL invariants (**Propositions 6–8**). Across paired ablations, A25 eliminates 16/16 concurrent stale-epoch admissions, A26 achieves **0 cross-compartment leaks** and **100.0% benign recovery** across $K \in \{2,3,4\}$ compartments (100k-op reservation p95 `0.918 ms`, `+20.3%` vs. A25), and A27 cuts Salami slow-drip admissions from `20/20` to `5/20` and reviewer-fatigue admissions from `10/10` to `4/10` at $F_t=0.6$ (`0.850 ms` p95 at 100k ops, `+11.6%` vs. A26).
 
 ---
 
@@ -175,10 +175,49 @@ All numbers below are exact verified measurements from `docs/seal-*.json`:
   - 100 ops: reopen `1.289 → 1.339` (+3.9%), reservation median `0.529 → 0.613` (+16.0%), reservation p95 `0.624 → 0.794` (+27.4%).
   - 100,000 ops: reopen `72.571 → 73.352` (+1.1%), reservation median `0.618 → 0.693` (+12.1%), reservation p95 `0.763 → 0.918` (+20.3%).
 
-### 6.3 Exhaustive Bounded Formal Verification & 10-Attack-Class SOTA Matrix
+### 6.3 Bounded Abstract-Model Checker & Qualitative Architectural Capability Matrix
 
-- **Bounded Model Check (`experiments/seal_formal_verify.py`, `docs/seal-formal-verify.json`):** `all_passed: true`, **`total_counterexamples: 0`** across T0 (2 witness histories), T1 (27 reachable states), T2 (680 states across $K \in \{1,2,3,4,8\}$), T3 (4 reachable states), T4 (64 states), and T5 (27 states).
-- **10-Attack-Class Architectural Matrix (`experiments/seal_vs_sota_bench.py`, `docs/seal-sota-bench.json`):** Stateless RBAC/CEL (`agentgateway`/Permit) `1/10`, CaMeL `2/10` (`intra_llm_dataflow: true`), FIDES `1/10` (`intra_llm_dataflow: true`, blocks benign cross-compartment sends), `mcp-scan` `1/10`, Airlock `2/10`, and **SEAL (A26) `10/10`**. We explicitly note that CaMeL and FIDES complement SEAL *inside* a single LLM reasoning turn, whereas SEAL protects the *external* execution boundary.
+- **Bounded Abstract-Model Check (`experiments/seal_formal_verify.py`, `docs/seal-formal-verify.json`):** We verify the *abstract mathematical model* (not full SQLite/Python refinement verification): `all_passed: true`, **`total_counterexamples: 0`** across T0 (2 witness histories; Two Generals/FLP specialization), T1 (27 reachable states), T2 (680 states across $K \in \{1,2,3,4,8\}$), T3 (4 reachable states), T4 (64 states), T5 (27 states), and CARL Propositions P6–P8 (P6: 1,344 states, P7: 64 states, P8: 24 states).
+- **Qualitative Architectural Capability Matrix (`experiments/seal_vs_sota_bench.py`, `docs/seal-sota-bench.json`):** *Note: external systems were NOT executed directly; this is a stylized architectural capability matrix.* Over 10 external-boundary failure classes: Stateless RBAC/CEL (`agentgateway`/Permit) `1/10`, CaMeL `2/10`, FIDES `1/10`, `mcp-scan` `1/10`, Airlock `2/10`, and **SEAL (A26) `10/10`**. **Where CaMeL & FIDES win:** both enforce `intra_llm_dataflow: true` inside a single LLM reasoning turn, which an external gateway cannot observe.
+
+### 6.4 A26 (`50d2b73`) vs. A27 (CARL) — Anytime Risk Attenuation & Fatigue Shedding
+
+**Paired Trace (`experiments/carl_trace.py`, `docs/carl-a26.json` vs `docs/carl-a27.json`):**
+- `salami_drip` (20 slow-drip calls inside `B_hard=20`): A26 `20/20` allowed → A27 **`5/20` allowed, `15/20` denied**.
+- `ml_evasion` (`score=0`, `B_hard=5`): A26 `5/5` → A27 **`5/5` (hard cap strictly held)**.
+- `fatigue_shedding` (`fatigue=0.6`, `B_hard=10`): A26 `10/10` → A27 **`4/10` allowed (`floor(10 * 0.4)`)**.
+- `benign_deadzone` (`M_t <= tau0`, `B_hard=10`): `10/10` on both.
+
+**Writer Fencing (`docs/carl-writer-fencing.json`):** `12/12` obsolete A26 operations `fenced`.
+
+**Paired Latency (`docs/carl-contention.json`, `docs/carl-startup.json`, ms):**
+- 2 children: seq median `0.566 → 0.572` (+0.9%), burst p95 `7.530 → 7.392` (1.02×), reopen `1.404 → 1.486` (+5.8%).
+- 128 children: seq median `0.737 → 0.766` (+3.9%), burst p95 `10.499 → 10.000` (1.05×), reopen `2.283 → 2.365` (+3.6%).
+- 100 ops: reopen `1.430 → 1.478` (+3.4%), res median `0.567 → 0.607` (+7.0%), res p95 `0.641 → 0.682` (+6.5%).
+- 100k ops: reopen `71.323 → 74.037` (+3.8%), res median `0.660 → 0.731` (+10.7%), res p95 `0.761 → 0.850` (+11.6%).
+
+**Hardened Low-SNR NumPy ML & Conformal Benchmark (`experiments/carl_ml_bench.py`, `docs/carl-ml-bench.json`, grouped holdout, 5 seeds):**
+- Ville's inequality requires the filtration condition $\mathbb{E}_{H_0}[g_\phi(x_t) \mid \mathcal{F}_{t-1}] \le \mu_0$; our AR(1) burst regime explicitly stress-tests violations of this condition.
+- *Shifted benign (low-SNR overlapping, $H_0$):* `standalone_ml` drops to `0.700` utility (`0.300` FAR), whereas `carl_logistic` retains **`1.000` (`0.000` FAR)** and `carl_conformal` retains **`0.982` (`0.018` FAR)**.
+- *AR(1) correlated benign burst ($\rho=0.6$, honest Ville stress test):* `standalone_ml` `0.575` FAR, `carl_conformal` `0.322` FAR, `carl_logistic` `0.177` FAR, `binary_eprocess_stop` `0.030` FAR, `static_gray_band` `0.039` FAR — proving autocorrelation breaks unadjusted calibration unless conservative $\mu_0$ or predictable Kelly-GRAPA betting is applied.
+- *Salami slow-drip (low-SNR):* `hard_cap` `0.000`, `static_gray_band` `0.146`, `binary_eprocess_stop` `0.321`, **`carl_logistic` `0.513`**, **`carl_conformal` `0.564`**.
+- *Salami + spike:* `hard_cap` `0.000`, `binary_eprocess_stop` `0.405`, **`carl_logistic` `0.482`**, **`carl_conformal` `0.551`**.
+- *White-box ML evasion (80 attempted vs `B_HARD=40`):* `standalone_ml` leaks **`80.0/40.0` (`+40.0` excess, `0.000` blocked)**; CARL & hard-cap hold **`40.0/40.0` (`0.0` excess, `0.500` blocked)**.
+- *HITL fatigue flood (expected rubber stamps):* `hard_cap` `32.496`, `static_gray_band` `25.893`, `binary_eprocess_stop` `16.788`, `carl_logistic` `12.367`, `carl_conformal` `9.645`, **`carl_fatigue_shedding` `6.484` (`-80.0%` vs `hard_cap`)**.
+
+### 6.5 Physics-Inspired Boundary-Layer DT-CBF & Covert-Channel Bit-Budget (`docs/bl-cbf-sim.json`)
+
+To eliminate transition chatter and single-step smash-and-grab spikes near the attenuation edge, we compare the RK4 Blasius boundary-layer ODE ($2f'''+ff''=0$, $f''(0)=0.332059$, $\delta_{99}=4.91$) against the $O(1)$ closed-form **Pohlhausen quartic** $\Psi_{\text{BL}}(\eta)=(1-\eta)^3(1+\eta)$ ($L_\infty=0.0687$, $L_2=0.0476$, $C^2$ zero-jerk wall conditions verified) coupled with a discrete-time Control Barrier Function (DT-CBF) and Schmitt-trigger hysteresis (5 seeds, 95% bootstrap CIs, $B_{\text{hard}}=100$):
+- **W1 Salami smash-and-grab:** `binary_eprocess` admits spike `37.85` (damage `62.15 [61.96, 62.28]`); `pohlhausen_bl_cbf` & `pohlhausen_bl_cbf_hysteresis` cap spike at **`1.57`** (damage `24.29 [23.92, 24.56]`, `0` violations). *Trade-off:* `power_law_carl` (`12.93`) and `linear_ramp` (`17.33`) are tighter on W1 because they throttle on $\log M_t$ before $\text{Re}_t$ crosses `re_low=4.0`.
+- **W2 Noisy benign chatter:** `binary_eprocess` incurs `4.2` violations (damage `107.26`). `pohlhausen_bl_cbf_hysteresis` achieves `0` violations, **`74.0%` utility** (vs. `46.7%` power-law), **`2.0` chatter flips** (vs. `11.4` non-hysteresis, `13.0` power-law), and peak jerk **`1.017`** (vs. `1.997` non-hysteresis).
+- **W3 Edge-riding adversary:** `binary_eprocess` incurs `22.0` violations (damage `166.46`); `pohlhausen_bl_cbf_hysteresis` achieves lowest damage **`45.66 [44.32, 47.00]`**, `0` violations, and `4.0` flips (vs. `26.6` power-law).
+- **W4 Covert-channel bit-budget (64-bit secret, $C_{\max}=8$ bits):** unconstrained leaks `64.0/64.0` (`100%`); Runtime Shannon Bit-Budget caps leakage at **`8.0/64.0` (`12.5%`)**, blocking `24.0 [22.8, 25.2]` of 32 calls.
+
+### 6.6 Epidemiology, Kelly-GRAPA E-Process Betting & Kinetic Proofreading (`docs/epidemic-kelly.json`)
+
+- **Spectral Reproduction Number ($R_0 < 1$, Diekmann–Heesterbeek NGM):** For `base_R0=1.8474` ($A^*=0.5413$), subcritical attenuation ($R_0^{\text{eff}}=0.6500$) collapses global outbreaks ($\ge 20\%$ infected) from `77.28%` → **`1.60%`** (`N=64`, `2.80` mean infected) and `80.84%` → **`0.08%`** (`N=128`, `2.97` mean infected), vs. `reactive_prune` (`61.08%` / `38.68%`), while retaining **`60.5%` benign throughput**.
+- **Predictable Kelly-GRAPA Betting ($\mu_0=0.20, \alpha=0.05, T=500$):** Keeps $H_0$ false alarms strictly under Ville's `5%` bound (`fixed_0.5`: `0.56%`, `fixed_0.75`: `2.32%`, `kelly_grapa`: `2.36%`) while slashing Salami units leaked across all drift strengths (`100%` alarm rate): $\delta=0.04$: **`19.11`** vs `40.99`/`29.08`; $\delta=0.08$: **`6.87`** vs `22.92`/`15.94`; $\delta=0.15$: **`4.08`** vs `15.21`/`10.63`; $\delta=0.30$: **`3.93`** vs `11.18`/`7.83`.
+- **McKeithan (1995) Kinetic Proofreading ($p_b=0.95, p_a=0.45$, max 3 retries):** At $N=4$, attack acceptance drops exponentially from `45.36%` (`N=1`) to **`3.80%`** (analytic `4.10%`, **`19.86×` selectivity**), while benign retry completion remains **`99.40%`** (honest trade-off: single-pass benign drop grows `5.06% → 18.54%`, mean steps `1.05 → 4.53`).
 
 ---
 

@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actions import ActionLedger
-from backend.tool_router import ActionGrant, Invocation, PolicyRuleCreate, Recovery, Review, registry, unique
+from backend.tool_router import ActionGrant, Invocation, PolicyRuleCreate, Recovery, Review, RiskFatigue, RiskPolicy, RiskSignal, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -339,6 +339,22 @@ def create_app(env=None, *, transport=None):
         @app.post("/v1/policy/epoch/bump", dependencies=[Depends(reviewer)])
         def bump_policy_epoch():
             return app.state.actions.bump_policy_epoch(workspace)
+
+        @app.post("/v1/runs/{run_id}/risk-policy", dependencies=[Depends(reviewer)])
+        def set_risk_policy(run_id: Identifier, body: RiskPolicy):
+            return app.state.actions.set_risk_policy(workspace, run_id, tau0=body.tau0, gamma=body.gamma)
+
+        @app.post("/v1/runs/{run_id}/risk-signal", dependencies=[Depends(reviewer)])
+        def record_risk_signal(run_id: Identifier, body: RiskSignal):
+            return app.state.actions.record_risk_signal(workspace, run_id, score=body.score, mu0=body.mu0, bet=body.bet)
+
+        @app.post("/v1/runs/{run_id}/fatigue", dependencies=[Depends(reviewer)])
+        def set_fatigue(run_id: Identifier, body: RiskFatigue):
+            return app.state.actions.set_fatigue(workspace, run_id, fatigue=body.fatigue)
+
+        @app.get("/v1/runs/{run_id}/risk-state", dependencies=[Depends(reviewer)])
+        def get_risk_state(run_id: Identifier):
+            return app.state.actions.get_risk_state(workspace, run_id)
 
         @app.post("/v1/action-grants", dependencies=[Depends(trusted)])
         def issue_action(body: ActionGrant):

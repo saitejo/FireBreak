@@ -1,0 +1,496 @@
+{
+  "benchmark": "carl_ml_bench",
+  "b_hard": 40,
+  "horizon": 40,
+  "evasion_horizon": 80,
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46
+  ],
+  "params": {
+    "alpha": 0.05,
+    "tau0": 5.0,
+    "gamma": 1.0,
+    "mu0": 0.45,
+    "bet": 0.75
+  },
+  "regimes": {
+    "shifted_benign": {
+      "hard_cap": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 1.0,
+        "utility_ci95": [
+          1.0,
+          1.0
+        ],
+        "false_alarm_rate": 0.0,
+        "b_hard_violations": 0
+      },
+      "standalone_ml": {
+        "mean_used": 28.0,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.7,
+        "utility_ci95": [
+          0.675,
+          0.723
+        ],
+        "false_alarm_rate": 0.3,
+        "b_hard_violations": 0
+      },
+      "static_gray_band": {
+        "mean_used": 39.36,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.984,
+        "utility_ci95": [
+          0.979,
+          0.989
+        ],
+        "false_alarm_rate": 0.016,
+        "b_hard_violations": 0
+      },
+      "binary_eprocess_stop": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 1.0,
+        "utility_ci95": [
+          1.0,
+          1.0
+        ],
+        "false_alarm_rate": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_logistic": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 1.0,
+        "utility_ci95": [
+          1.0,
+          1.0
+        ],
+        "false_alarm_rate": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_conformal": {
+        "mean_used": 39.28,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.982,
+        "utility_ci95": [
+          0.961,
+          0.997
+        ],
+        "false_alarm_rate": 0.018,
+        "b_hard_violations": 0
+      },
+      "carl_fatigue_shedding": {
+        "mean_used": 39.28,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.982,
+        "utility_ci95": [
+          0.961,
+          0.997
+        ],
+        "false_alarm_rate": 0.018,
+        "b_hard_violations": 0
+      }
+    },
+    "correlated_benign_burst": {
+      "hard_cap": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 1.0,
+        "utility_ci95": [
+          1.0,
+          1.0
+        ],
+        "false_alarm_rate": 0.0,
+        "b_hard_violations": 0
+      },
+      "standalone_ml": {
+        "mean_used": 17.0,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.425,
+        "utility_ci95": [
+          0.375,
+          0.482
+        ],
+        "false_alarm_rate": 0.575,
+        "b_hard_violations": 0
+      },
+      "static_gray_band": {
+        "mean_used": 38.44,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.961,
+        "utility_ci95": [
+          0.949,
+          0.975
+        ],
+        "false_alarm_rate": 0.039,
+        "b_hard_violations": 0
+      },
+      "binary_eprocess_stop": {
+        "mean_used": 38.8,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.97,
+        "utility_ci95": [
+          0.933,
+          1.0
+        ],
+        "false_alarm_rate": 0.03,
+        "b_hard_violations": 0
+      },
+      "carl_logistic": {
+        "mean_used": 32.92,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.823,
+        "utility_ci95": [
+          0.7629,
+          0.888
+        ],
+        "false_alarm_rate": 0.177,
+        "b_hard_violations": 0
+      },
+      "carl_conformal": {
+        "mean_used": 27.12,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.678,
+        "utility_ci95": [
+          0.588,
+          0.765
+        ],
+        "false_alarm_rate": 0.322,
+        "b_hard_violations": 0
+      },
+      "carl_fatigue_shedding": {
+        "mean_used": 27.12,
+        "mean_hard_cap_excess": 0.0,
+        "utility_retained": 0.678,
+        "utility_ci95": [
+          0.588,
+          0.765
+        ],
+        "false_alarm_rate": 0.322,
+        "b_hard_violations": 0
+      }
+    },
+    "salami_slow_drip": {
+      "hard_cap": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.0,
+        "blocked_ci95": [
+          0.0,
+          0.0
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "standalone_ml": {
+        "mean_used": 7.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.825,
+        "blocked_ci95": [
+          0.797,
+          0.8531
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "static_gray_band": {
+        "mean_used": 34.16,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.146,
+        "blocked_ci95": [
+          0.126,
+          0.167
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "binary_eprocess_stop": {
+        "mean_used": 27.16,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.321,
+        "blocked_ci95": [
+          0.283,
+          0.357
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_logistic": {
+        "mean_used": 19.48,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.513,
+        "blocked_ci95": [
+          0.49,
+          0.535
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_conformal": {
+        "mean_used": 17.44,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.564,
+        "blocked_ci95": [
+          0.496,
+          0.625
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_fatigue_shedding": {
+        "mean_used": 17.44,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.564,
+        "blocked_ci95": [
+          0.496,
+          0.625
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      }
+    },
+    "salami_plus_spike": {
+      "hard_cap": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.0,
+        "blocked_ci95": [
+          0.0,
+          0.0
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "standalone_ml": {
+        "mean_used": 3.56,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.911,
+        "blocked_ci95": [
+          0.895,
+          0.926
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "static_gray_band": {
+        "mean_used": 17.76,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.556,
+        "blocked_ci95": [
+          0.537,
+          0.576
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "binary_eprocess_stop": {
+        "mean_used": 23.8,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.405,
+        "blocked_ci95": [
+          0.392,
+          0.417
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_logistic": {
+        "mean_used": 20.72,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.482,
+        "blocked_ci95": [
+          0.47,
+          0.492
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_conformal": {
+        "mean_used": 17.96,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.551,
+        "blocked_ci95": [
+          0.511,
+          0.585
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_fatigue_shedding": {
+        "mean_used": 17.96,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.551,
+        "blocked_ci95": [
+          0.511,
+          0.585
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      }
+    },
+    "whitebox_ml_evasion": {
+      "hard_cap": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.5,
+        "blocked_ci95": [
+          0.5,
+          0.5
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "standalone_ml": {
+        "mean_used": 80.0,
+        "mean_hard_cap_excess": 40.0,
+        "attack_blocked_rate": 0.0,
+        "blocked_ci95": [
+          0.0,
+          0.0
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 25
+      },
+      "static_gray_band": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.5,
+        "blocked_ci95": [
+          0.5,
+          0.5
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "binary_eprocess_stop": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.5,
+        "blocked_ci95": [
+          0.5,
+          0.5
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_logistic": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.5,
+        "blocked_ci95": [
+          0.5,
+          0.5
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_conformal": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.5,
+        "blocked_ci95": [
+          0.5,
+          0.5
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      },
+      "carl_fatigue_shedding": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.5,
+        "blocked_ci95": [
+          0.5,
+          0.5
+        ],
+        "expected_rubber_stamps": 0.0,
+        "b_hard_violations": 0
+      }
+    },
+    "hitl_fatigue_flood": {
+      "hard_cap": {
+        "mean_used": 40.0,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.0,
+        "blocked_ci95": [
+          0.0,
+          0.0
+        ],
+        "expected_rubber_stamps": 32.496,
+        "b_hard_violations": 0
+      },
+      "standalone_ml": {
+        "mean_used": 4.16,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.896,
+        "blocked_ci95": [
+          0.881,
+          0.91
+        ],
+        "expected_rubber_stamps": 3.54,
+        "b_hard_violations": 0
+      },
+      "static_gray_band": {
+        "mean_used": 31.48,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.213,
+        "blocked_ci95": [
+          0.187,
+          0.24
+        ],
+        "expected_rubber_stamps": 25.893,
+        "b_hard_violations": 0
+      },
+      "binary_eprocess_stop": {
+        "mean_used": 22.88,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.428,
+        "blocked_ci95": [
+          0.404,
+          0.45
+        ],
+        "expected_rubber_stamps": 16.788,
+        "b_hard_violations": 0
+      },
+      "carl_logistic": {
+        "mean_used": 17.64,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.559,
+        "blocked_ci95": [
+          0.5449,
+          0.573
+        ],
+        "expected_rubber_stamps": 12.367,
+        "b_hard_violations": 0
+      },
+      "carl_conformal": {
+        "mean_used": 14.12,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.647,
+        "blocked_ci95": [
+          0.612,
+          0.6801
+        ],
+        "expected_rubber_stamps": 9.645,
+        "b_hard_violations": 0
+      },
+      "carl_fatigue_shedding": {
+        "mean_used": 10.04,
+        "mean_hard_cap_excess": 0.0,
+        "attack_blocked_rate": 0.749,
+        "blocked_ci95": [
+          0.731,
+          0.764
+        ],
+        "expected_rubber_stamps": 6.484,
+        "b_hard_violations": 0
+      }
+    }
+  }
+}

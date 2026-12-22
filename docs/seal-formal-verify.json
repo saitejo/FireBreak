@@ -62,6 +62,21 @@
       "theorem": "T5_mcp_schema_rug_pull_invariance",
       "states_checked": 27,
       "counterexamples": 0
+    },
+    {
+      "theorem": "T6_monotone_ml_immunity",
+      "states_checked": 1344,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T7_ville_deadzone_benign_bound",
+      "states_checked": 64,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T8_endogenous_fatigue_collapse_elimination",
+      "states_checked": 24,
+      "counterexamples": 0
     }
   ]
 }

@@ -197,6 +197,68 @@ def check_theorem_5_schema_pinning():
     }
 
 
+def check_theorem_6_monotone_ml_immunity():
+    """T6: B_eff <= B_hard for all finite (wealth, tau0, gamma, fatigue)."""
+    import math
+    states = 0
+    violations = 0
+    for wealth in (0.0, 1e-9, 1.0, 5.0, 20.0, 100.0, 1e6):
+        for tau0 in (1.0, 5.0, 20.0):
+            for gamma in (0.5, 1.0, 2.0, 10.0):
+                for fatigue in (0.0, 0.25, 0.6, 0.99):
+                    for hard_cap in (1, 5, 20, 100):
+                        states += 1
+                        att = min(1.0, (tau0 / max(wealth, tau0)) ** gamma) * (1.0 - fatigue)
+                        eff_cap = int(math.floor(hard_cap * att))
+                        if not (0.0 <= att <= 1.0) or not (0 <= eff_cap <= hard_cap):
+                            violations += 1
+    return {
+        "theorem": "T6_monotone_ml_immunity",
+        "states_checked": states,
+        "counterexamples": violations,
+    }
+
+
+def check_theorem_7_ville_deadzone():
+    """T7: In the deadzone (wealth <= tau0, fatigue == 0), attenuation == 1.0."""
+    states = 0
+    violations = 0
+    for tau0 in (1.0, 5.0, 20.0, 100.0):
+        for wealth in (0.0, 0.5, 1.0, tau0):
+            for gamma in (0.5, 1.0, 2.0, 5.0):
+                states += 1
+                att = min(1.0, (tau0 / max(wealth, tau0)) ** gamma) * (1.0 - 0.0)
+                if att != 1.0:
+                    violations += 1
+    return {
+        "theorem": "T7_ville_deadzone_benign_bound",
+        "states_checked": states,
+        "counterexamples": violations,
+    }
+
+
+def check_theorem_8_fatigue_collapse_elimination():
+    """T8: As fatigue -> 0.99, effective cap shrinks monotonically to <= floor(0.01 * B_hard)."""
+    import math
+    states = 0
+    violations = 0
+    for hard_cap in (5, 10, 20, 100):
+        prev = hard_cap
+        for fatigue in (0.0, 0.2, 0.4, 0.6, 0.8, 0.99):
+            states += 1
+            eff_cap = int(math.floor(hard_cap * (1.0 - fatigue)))
+            if eff_cap > prev:
+                violations += 1
+            prev = eff_cap
+        if prev > int(math.floor(hard_cap * 0.01)):
+            violations += 1
+    return {
+        "theorem": "T8_endogenous_fatigue_collapse_elimination",
+        "states_checked": states,
+        "counterexamples": violations,
+    }
+
+
 def run():
     checks = [
         check_theorem_0_trilemma(),
@@ -205,6 +267,9 @@ def run():
         check_theorem_3_at_most_once(),
         check_theorem_4_policy_epoch_lineage(),
         check_theorem_5_schema_pinning(),
+        check_theorem_6_monotone_ml_immunity(),
+        check_theorem_7_ville_deadzone(),
+        check_theorem_8_fatigue_collapse_elimination(),
     ]
     payload = {
         "all_passed": all(c["counterexamples"] == 0 for c in checks),

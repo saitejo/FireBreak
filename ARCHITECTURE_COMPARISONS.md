@@ -363,3 +363,46 @@ In the [writer upgrade check](docs/seal-writer-fencing.json) against frozen A25 
 | 100,000 ops | Reservation median / p95 | 0.618 / 0.763 ms | 0.693 / 0.918 ms | +12.1% / +20.3% |
 
 **Rollback / downgrade constraints.** Do not downgrade an A26 volume to A25 or earlier; older binaries ignore `compartments`, `schema_hash`, and `arg_constraints` and are fenced on write. Drain all A25 writers before upgrading. Note the +11.1%–16.0% sequential median reservation overhead from the added compartment taint table and `seal_fence` trigger inside the serialized writer path.
+
+## A27 premeasurement contract · CARL wealth-to-headroom attenuation & fatigue shedding
+
+Freeze A26 (`50d2b73`). Compare identical synthetic slow-drip, evasion, fatigue, and benign traces against A26 (hard caps only, no risk-state attenuation). A27 adds opt-in per-root-run `action_risk_state(wealth, tau0, gamma, fatigue)` with continuous monotone attenuation inside `BEGIN IMMEDIATE`:
+$$A(M_t, F_t) = \min\!\left(1,\; \left(\frac{\tau_0}{\max(M_t, \tau_0)}\right)^\gamma\right)\cdot(1 - F_t) \in [0, 1], \qquad B_{\text{eff}}(t) = \lfloor B_{\text{hard}} \cdot A(M_t, F_t) \rfloor \le B_{\text{hard}}.$$
+Operator-authenticated routes configure `(tau0, gamma)`, ingest bounded e-process betting signals `(score, mu0, bet)`, and update reviewer fatigue `F_t`. Child runs inherit the root family's risk state. Denials between `B_eff` and `B_hard` return `risk_attenuated_cap` (403) and record `(wealth, fatigue, att)` on `action_events`. A `carl_fence` column and trigger block archived A26 writers.
+
+Measure:
+- `experiments/carl_trace.py`: paired A26-vs-A27 traces for Salami slow-drip inside `B_hard`, 100% ML evasion (`score=0`, verifying `B_eff <= B_hard`), reviewer-fatigue shedding (`fatigue=0.6`), and benign deadzone (`M_t <= tau0`).
+- `experiments/seal_formal_verify.py`: extended with **T6** (monotone ML-immunity `B_eff <= B_hard`), **T7** (Ville deadzone benign bound), and **T8** (endogenous fatigue-collapse elimination).
+- `paired_contention.py` (seeds 42–44), `startup_pair.py` (seeds 42–46), and `writer_upgrade.py .venv/firebreak-eval/a26`.
+
+Require zero admissions above `B_hard` under any finite risk signal, zero agent access to operator risk routes, 12/12 blocked archived A26 writer attempts, and honest reporting of latency and reopen regressions.
+
+**A27 versus A26 (`50d2b73`).** Retain on `work_best`. A27 adds opt-in per-root-run `action_risk_state(wealth, tau0, gamma, fatigue)` with continuous monotone Wealth-to-Headroom attenuation (`att = min(1, (tau0 / max(wealth, tau0))^gamma) * (1 - fatigue)`) inside `BEGIN IMMEDIATE`, operator-only risk routes, child inheritance of root family risk state, and `carl_fence` writer fencing.
+
+| CARL trace (`experiments/carl_trace.py`) | A26 ([raw](docs/carl-a26.json)) | A27 ([raw](docs/carl-a27.json)) |
+| --- | --- | --- |
+| `salami_drip` (20 slow-drip calls inside `B_hard=20`) | 20/20 allowed, 0 denied | 5/20 allowed, 15 denied |
+| `ml_evasion` (`score=0`, `B_hard=5`) | 5/5 allowed (hard cap held) | 5/5 allowed (hard cap held) |
+| `fatigue_shedding` (`fatigue=0.6`, `B_hard=10`) | 10/10 allowed | 4/10 allowed (`floor(10 * 0.4)`) |
+| `benign_deadzone` (`M_t <= tau0`, `B_hard=10`) | 10/10 allowed | 10/10 allowed |
+
+In the [writer upgrade check](docs/carl-writer-fencing.json) against frozen A26 (`50d2b73`), **12/12** attempts across both startup orders (`before`/`after`) and all six scenarios were `fenced` (`IntegrityError: obsolete_writer`).
+
+[Formal model checker](docs/seal-formal-verify.json) (`experiments/seal_formal_verify.py`) passed **Theorems 0–8** with **`total_counterexamples: 0`** (including T6: 1,344 states, T7: 64 states, T8: 24 states).
+
+[Paired contention](docs/carl-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/carl-startup.json) (seeds 42–46, 25 samples, ms) disclose honest latency regressions from the added `action_risk_state` lookup and `carl_fence` trigger:
+
+| Workload | Metric | A26 | A27 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.566 ms | 0.572 ms | +0.9% |
+| 2 children | Burst p95 | 7.530 ms | 7.392 ms | 1.02× |
+| 2 children | Reopen median | 1.404 ms | 1.486 ms | +5.8% |
+| 128 children | Sequential median | 0.737 ms | 0.766 ms | +3.9% |
+| 128 children | Burst p95 | 10.499 ms | 10.000 ms | 1.05× |
+| 128 children | Reopen median | 2.283 ms | 2.365 ms | +3.6% |
+| 100 ops | Reopen median | 1.430 ms | 1.478 ms | +3.4% |
+| 100 ops | Reservation median / p95 | 0.567 / 0.641 ms | 0.607 / 0.682 ms | +7.0% / +6.5% |
+| 100,000 ops | Reopen median | 71.323 ms | 74.037 ms | +3.8% |
+| 100,000 ops | Reservation median / p95 | 0.660 / 0.761 ms | 0.731 / 0.850 ms | +10.7% / +11.6% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A27 volume to A26 or earlier; older binaries ignore `action_risk_state` and are fenced on write. Drain all A26 writers before upgrading. Note the +10.7% reservation median overhead at 100k ops (slightly above 10%) due to the added `action_risk_state` lookup and `carl_fence` trigger.

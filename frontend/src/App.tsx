@@ -1,4 +1,5 @@
 import Budget from './Budget';
+import OperatorConsole from './OperatorConsole';
 import PolicyBuilder from './PolicyBuilder';
 import { useState, type SyntheticEvent } from 'react';
 
@@ -124,6 +125,7 @@ export default function App() {
         <p className="tool-note">Examples of tools you can register. Custom workflows use your own handlers.</p>
       </div></section>
       <PolicyBuilder/>
+      <OperatorConsole/>
       <Budget/>
       <section className="limits"><div className="wrap limits-inner"><div><div className="eyebrow"><span className="eyeline"/> SECURITY BOUNDARY</div><h2>Authority stays with your backend.</h2></div><p>Your backend decides which actions qualify. Keep handler credentials in the gateway and restrict direct access to your handlers. A model cannot issue grants or expand its own authority. Stripe refunds are available as a separate specialized workflow.</p></div></section>
       <section id="pilot" className="pilot wrap"><div className="pilot-copy"><div className="eyebrow"><span className="eyeline"/> DESIGN PARTNER PILOT</div><h2>Bring one agent workflow.</h2><p>A paid, hands-on design pilot for teams deploying agents with real tool access.</p><div className="price"><strong>$2,500</strong><span> / 30 days</span></div><p className="pilot-detail">We’ll map one workflow, help install the gateway in your test environment, and deliver a report on allowed calls, blocked requests and recovery after timeouts.</p></div><PilotForm/></section>

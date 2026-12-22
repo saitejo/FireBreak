@@ -46,6 +46,24 @@ class PolicyRuleCreate(BaseModel):
     derived_from_rule_id: str | None = Field(default=None, pattern=IDENT)
 
 
+class RiskPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tau0: float
+    gamma: float
+
+
+class RiskSignal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    score: float
+    mu0: float
+    bet: float
+
+
+class RiskFatigue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fatigue: float
+
+
 class Recovery(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     tool: str = Field(pattern=TOOL, max_length=128)

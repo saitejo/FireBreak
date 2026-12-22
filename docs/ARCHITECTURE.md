@@ -95,6 +95,15 @@ A26 extends the gateway with three fail-closed controls:
 
 A `seal_fence` column and `seal_fence_{table}_v1` trigger block archived A25 writers (12/12 fenced).
 
+## CARL: conservation-coupled anytime risk lattices (A27)
+
+A27 adds an opt-in per-root-run `action_risk_state(workspace, run_id, wealth, tau0, gamma, fatigue, updated_at)` table (missing row defaults to multiplier `1.0`). Inside `BEGIN IMMEDIATE`, `reserve(...)` computes the strictly clamped attenuation multiplier:
+```text
+att = max(0.0, min(1.0, min(1.0, (tau0 / max(wealth, tau0)) ** gamma) * (1.0 - fatigue)))
+eff_cap = floor(hard_cap * att) <= hard_cap
+```
+Children inherit their root family's risk state. When `used + units <= hard_cap` and `used + units > eff_cap`, reservation fails closed with `risk_attenuated_cap` (403) and logs `(wealth, fatigue, att)` on `action_events`. Operator-authenticated routes (`/v1/runs/{run_id}/risk-policy`, `/risk-signal`, `/fatigue`, `/risk-state`) reject agent tokens and validate all floats strictly finite. A `carl_fence` column and `carl_fence_{table}_v1` trigger fence archived A26 writers (12/12 fenced).
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.

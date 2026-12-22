@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -83,6 +84,24 @@ def _match_domain(value, domain):
             return False
         return host == dom or host.endswith("." + dom)
     return lower == dom or lower.endswith("." + dom)
+
+
+def _finite_float(value, name="invalid_risk_input"):
+    if type(value) not in (int, float) or not math.isfinite(float(value)):
+        raise Denied(name)
+    return float(value)
+
+
+def _compute_attenuation(wealth, tau0, gamma, fatigue):
+    w = _finite_float(wealth)
+    t0 = _finite_float(tau0)
+    g = _finite_float(gamma)
+    f = _finite_float(fatigue)
+    if w < 0.0 or t0 < 1.0 or not (0.0 < g <= 10.0) or not (0.0 <= f <= 0.99):
+        raise Denied("invalid_risk_input")
+    wealth_factor = min(1.0, (t0 / max(w, t0)) ** g)
+    att = wealth_factor * (1.0 - f)
+    return max(0.0, min(1.0, att))
 
 
 def _check_arg_constraints(constraints, arguments):
@@ -190,6 +209,16 @@ CREATE TABLE IF NOT EXISTS action_compartment_taint (
  calls INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(workspace, run_id, compartment)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS action_risk_state (
+ workspace TEXT NOT NULL,
+ run_id TEXT NOT NULL,
+ wealth REAL NOT NULL DEFAULT 1.0,
+ tau0 REAL NOT NULL DEFAULT 20.0,
+ gamma REAL NOT NULL DEFAULT 1.0,
+ fatigue REAL NOT NULL DEFAULT 0.0,
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace, run_id)
+);
 CREATE TABLE IF NOT EXISTS action_grants (
  workspace TEXT NOT NULL, grant_id TEXT NOT NULL, agent TEXT NOT NULL,
  run_id TEXT NOT NULL, tool TEXT NOT NULL, binding TEXT NOT NULL,
@@ -385,6 +414,14 @@ def _install_writer_fence(db):
         _ensure_trigger(db, f"seal_fence_{table}_v1",
                         f"""CREATE TRIGGER seal_fence_{table}_v1 BEFORE INSERT ON {table}
                       WHEN NEW.seal_fence IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
+        if "carl_fence" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN carl_fence INTEGER")
+        _ensure_trigger(db, f"carl_fence_{table}_v1",
+                        f"""CREATE TRIGGER carl_fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.carl_fence IS NOT 1
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
                       END""")
@@ -652,7 +689,7 @@ class ActionLedger:
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None,
                policy_epoch=None, rule_ids=None, gate_decision=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,?,?,?)",
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,carl_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,1,?,?,?)",
             (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH,
              policy_epoch, rule_ids, gate_decision),
         )
@@ -750,6 +787,118 @@ class ActionLedger:
                            (workspace, root["run_id"], workspace, root["run_id"], effect)).fetchone()[0]
         if total + units > root[effect]:
             raise Denied("run_limit")
+        risk = db.execute("SELECT wealth,tau0,gamma,fatigue FROM action_risk_state WHERE workspace=? AND run_id=?",
+                          (workspace, root["run_id"])).fetchone()
+        if risk is not None:
+            att = _compute_attenuation(risk[0], risk[1], risk[2], risk[3])
+            eff_cap = int(math.floor(root[effect] * att))
+            if total + units > eff_cap:
+                raise Denied("risk_attenuated_cap")
+
+    def _risk_root(self, db, workspace, run_id):
+        _id(run_id)
+        budget = self._budget(db, workspace, run_id)
+        if budget is None:
+            raise Denied("budget_not_found")
+        root_id = budget["parent_run_id"] or run_id
+        root = budget if root_id == run_id else self._budget(db, workspace, root_id)
+        if root is None:
+            raise Denied("budget_not_found")
+        return root
+
+    def _risk_snapshot(self, db, workspace, run_id, root):
+        row = db.execute("SELECT wealth,tau0,gamma,fatigue FROM action_risk_state WHERE workspace=? AND run_id=?",
+                         (workspace, root["run_id"])).fetchone()
+        wealth, tau0, gamma, fatigue = (row[0], row[1], row[2], row[3]) if row else (1.0, 20.0, 1.0, 0.0)
+        att = _compute_attenuation(wealth, tau0, gamma, fatigue)
+        hard_caps = {e: root[e] for e in EFFECTS}
+        effective_caps = {e: int(math.floor(root[e] * att)) for e in EFFECTS}
+        return {
+            "run_id": run_id,
+            "root_run_id": root["run_id"],
+            "wealth": wealth,
+            "tau0": tau0,
+            "gamma": gamma,
+            "fatigue": fatigue,
+            "attenuation": att,
+            "hard_caps": hard_caps,
+            "effective_caps": effective_caps,
+        }
+
+    def set_risk_policy(self, workspace, run_id, *, tau0, gamma):
+        t0 = _finite_float(tau0)
+        g = _finite_float(gamma)
+        if t0 < 1.0 or not (0.0 < g <= 10.0):
+            raise Denied("invalid_risk_input")
+        with self._transaction(workspace, "risk_policy") as db:
+            root = self._risk_root(db, workspace, run_id)
+            now = int(time.time())
+            db.execute(
+                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at)
+                   VALUES(?,?,1.0,?,?,0.0,?)
+                   ON CONFLICT(workspace,run_id) DO UPDATE SET tau0=?, gamma=?, updated_at=?""",
+                (workspace, root["run_id"], t0, g, now, t0, g, now),
+            )
+            snap = self._risk_snapshot(db, workspace, run_id, root)
+            self._event(db, workspace, "risk_policy_updated", run_id=root["run_id"], gate_decision=f"att={snap['attenuation']:.6f}")
+            return snap
+
+    def record_risk_signal(self, workspace, run_id, *, score, mu0, bet):
+        s = _finite_float(score)
+        m = _finite_float(mu0)
+        b = _finite_float(bet)
+        if not (0.0 <= s <= 1.0) or not (0.0 < m < 1.0) or b < 0.0:
+            raise Denied("invalid_risk_input")
+        factor = 1.0 + b * (s - m)
+        if not math.isfinite(factor) or factor <= 0.0:
+            raise Denied("invalid_risk_input")
+        with self._transaction(workspace, "risk_signal") as db:
+            root = self._risk_root(db, workspace, run_id)
+            now = int(time.time())
+            row = db.execute("SELECT wealth FROM action_risk_state WHERE workspace=? AND run_id=?",
+                             (workspace, root["run_id"])).fetchone()
+            old_wealth = row[0] if row else 1.0
+            new_wealth = max(1e-9, old_wealth * factor)
+            if not math.isfinite(new_wealth):
+                raise Denied("invalid_risk_input")
+            db.execute(
+                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at)
+                   VALUES(?,?,?,20.0,1.0,0.0,?)
+                   ON CONFLICT(workspace,run_id) DO UPDATE SET wealth=?, updated_at=?""",
+                (workspace, root["run_id"], new_wealth, now, new_wealth, now),
+            )
+            snap = self._risk_snapshot(db, workspace, run_id, root)
+            self._event(db, workspace, "risk_signal_recorded", run_id=root["run_id"],
+                        gate_decision=f"w={new_wealth:.6f},f={snap['fatigue']:.4f},att={snap['attenuation']:.6f}")
+            return snap
+
+    def set_fatigue(self, workspace, run_id, *, fatigue):
+        f = _finite_float(fatigue)
+        if not (0.0 <= f <= 0.99):
+            raise Denied("invalid_risk_input")
+        with self._transaction(workspace, "risk_fatigue") as db:
+            root = self._risk_root(db, workspace, run_id)
+            now = int(time.time())
+            db.execute(
+                """INSERT INTO action_risk_state(workspace,run_id,wealth,tau0,gamma,fatigue,updated_at)
+                   VALUES(?,?,1.0,20.0,1.0,?,?)
+                   ON CONFLICT(workspace,run_id) DO UPDATE SET fatigue=?, updated_at=?""",
+                (workspace, root["run_id"], f, now, f, now),
+            )
+            snap = self._risk_snapshot(db, workspace, run_id, root)
+            self._event(db, workspace, "risk_fatigue_updated", run_id=root["run_id"],
+                        gate_decision=f"w={snap['wealth']:.6f},f={f:.4f},att={snap['attenuation']:.6f}")
+            return snap
+
+    def get_risk_state(self, workspace, run_id):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                root = self._risk_root(db, workspace, run_id)
+                return self._risk_snapshot(db, workspace, run_id, root)
+            finally:
+                db.rollback()
 
     def create_run(self, workspace, run_id, limits, *, parent_run_id=None):
         with self._transaction(workspace, "create_run") as db:
@@ -1212,7 +1361,7 @@ class ActionLedger:
                         raise Denied("policy_epoch_stale")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence,carl_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
                  WRITER_EPOCH, intent, grant["effect_units"]),
             )
