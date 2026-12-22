@@ -77,3 +77,7 @@ Source review 21 December 2026. Published prices are vendor-listed and may chang
 - [AWS AgentCore Policy](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy.html) describes tool-call policy evaluation and session-scoped temporal policies. A policy engine plus customer code is a serious alternative to Firebreak.
 
 Firebreak's proposed advantage is a packaged execution path for run-bound, exact-argument grants and customer handlers. The gateway records its own decisions and transitions. It cannot observe calls that bypass it or validate every downstream effect. Measure implementation and support effort against the alternatives before asserting differentiation.
+
+## Scope of general enforcement
+
+[OWASP Excessive Agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/) motivates minimizing available capabilities and requiring independent authorization of impactful operations. [MCP security guidance](https://modelcontextprotocol.io/specification/latest/basic/security_best_practices) describes risks of passing caller tokens through to downstream services. Firebreak separates handler credentials from agent credentials. This is a custom HTTP protocol. No native MCP compatibility, standards certification or independent assurance follows from these design choices.

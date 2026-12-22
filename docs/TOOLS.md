@@ -101,3 +101,5 @@ A10 adds operator-only receipt verification for a held operation. The operator s
 A11 adds operator-only `DELETE /v1/action-runs/{run_id}`. This permanently stops all new grants, approvals and reservations in the workspace for that run, even before issuance. Replays and receipt checks still work. Previously admitted actions may finish. Do not carry agent context into a new run to get around a stop.
 
 A12 requires a separate `FB_REFUND_AGENTS` identity map in hybrid deployments. Never share those identities, credentials or execution contexts with general tool agents. See [the upgrade procedure](../deploy/README.md). The two adapters have separate ledgers, separate snapshots and separate policy domains.
+
+A14–A17 add aggregate workflow caps, weighted grants, verified accounting totals and independent checks of explicit batch size. See [workflow budgets](RUN_SDK.md) before configuring `FB_REQUIRE_RUN_BUDGET=yes` and `unit_field`. The flat argument list must reflect the real effect of the handler.

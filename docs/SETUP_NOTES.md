@@ -35,3 +35,34 @@ git archive 49c22d6 backend/__init__.py backend/ledger.py experiments/accounting
 ```
 
 The local SQLite journal contains identifiers and sensitive business information. Use disposable databases for tests, including restoration drills. The provider fault suite never uses real credentials. Test key validation in the application is a configuration check, not evidence of connectivity or permissions.
+
+## General tool architecture
+
+Run the network-isolated traces from Project. Requests to synthetic handlers use an in-process transport.
+
+```sh
+.venv/bin/python -m experiments.general_tools
+.venv/bin/python -m experiments.action_sequences
+.venv/bin/python -m experiments.uncertainty
+.venv/bin/python -m experiments.action_recovery
+.venv/bin/python -m experiments.run_stop
+.venv/bin/python -m experiments.adapter_scope
+.venv/bin/python -m experiments.late_timeout
+.venv/bin/python -m experiments.run_budget
+.venv/bin/python -m experiments.batch_exposure
+.venv/bin/python -m experiments.exposure_oracle
+.venv/bin/python -m experiments.policy_differential --seed 20261221 --traces 150 --length 50
+.venv/bin/python -m experiments.review_queue --seed 20261221 --replications 20 --staff 1 2 4
+```
+
+For the exact A15/A16 comparison, expose the same benchmark script to each archived backend. No branch switch is needed. These commands use a fresh directory per snapshot. Repeat for seeds 43 and 44, reversing version order for 43.
+
+```sh
+mkdir -p .venv/bench-a15 .venv/bench-a16
+git archive 1c9ceb1 backend | tar -x -C .venv/bench-a15
+git archive 8d8582a backend | tar -x -C .venv/bench-a16
+PYTHONPATH=.venv/bench-a15 .venv/bin/python experiments/budget_scaling.py --seed 42
+PYTHONPATH=.venv/bench-a16 .venv/bin/python experiments/budget_scaling.py --seed 42
+```
+
+For paired traces that import the experiments package, extract the chosen backend plus a copy of the candidate's experiments directory into one scratch tree. Run Python from that tree with the project's virtual environment. Do not use the current directory's backend by mistake. Check `backend.gateway.__file__` before measurement.

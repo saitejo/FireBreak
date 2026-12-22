@@ -77,9 +77,21 @@ class Handler:
     version: str
     effect: str
     token: str = field(repr=False)
+    unit_field: str | None = None
 
     def public(self):
-        return {"name": self.name, "version": self.version, "effect": self.effect, "url": self.url}
+        visible = {"name": self.name, "version": self.version, "effect": self.effect, "url": self.url}
+        if self.unit_field is not None:
+            visible["unit_field"] = self.unit_field
+        return visible
+
+    def verify_units(self, args, declared):
+        if self.unit_field is None:
+            return
+        items = args.get(self.unit_field)
+        if (type(items) is not list or not items or len(items) != declared
+                or any(type(item) is not int and (type(item) is not str or not item.strip()) for item in items)):
+            raise HTTPException(422, "invalid_unit_count")
 
     def binding(self, args):
         try:
@@ -88,6 +100,8 @@ class Handler:
             raise HTTPException(422, "unsupported_arguments") from None
         # Bind the exact configured destination and semantics, independent of token rotation.
         payload = [self.name, self.version, self.effect, self.url, args]
+        if self.unit_field is not None:
+            payload.append({"unit_field": self.unit_field})
         canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -139,7 +153,7 @@ def registry(raw):
     entries = {}
     for name, config in tools.items():
         if (not re.fullmatch(TOOL, name) or len(name) > 128 or type(config) is not dict
-                or set(config) != {"url", "effect", "version", "token"}
+                or set(config) - {"unit_field"} != {"url", "effect", "version", "token"}
                 or not all(isinstance(v, str) for v in config.values())):
             raise RuntimeError("Invalid tool definition")
         target = Handler(name=name, **config)
@@ -148,6 +162,7 @@ def registry(raw):
                 or url.username is not None or url.password is not None
                 or any(c in target.url for c in "?#\\") or not re.fullmatch(r"[!-~]{1,2048}", target.url)
                 or target.effect not in ("read", "private_read", "write", "external")
+                or (target.unit_field is not None and not re.fullmatch(IDENT, target.unit_field))
                 or not re.fullmatch(IDENT, target.version)):
             raise RuntimeError("Invalid tool URL, effect or version")
         entries[name] = target

@@ -214,11 +214,11 @@ class ActionLedger:
                          (workspace, run_id)).fetchone()
         return {effect: row[effect] for effect in EFFECTS} if row else None
 
-    def _check_run(self, db, workspace, run_id, effect=None, units=1):
+    def _check_run(self, db, workspace, run_id, effect=None, units=1, *, require_budget=False):
         self._require_running(db, workspace, run_id)
         limits = self._limits(db, workspace, run_id)
         if limits is None:
-            if self.require_budget or units != 1:
+            if self.require_budget or require_budget or units != 1:
                 raise Denied("budget_required")
             return
         if effect is not None:
@@ -275,7 +275,7 @@ class ActionLedger:
             return dict(db.execute("SELECT run_id, stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
                                    (workspace, run_id)).fetchone())
 
-    def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1):
+    def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1, *, require_budget=False):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -285,7 +285,7 @@ class ActionLedger:
             _positive(max_calls)
             if _positive(units_per_call) > 1_000_000:
                 raise Denied("invalid_input")
-            self._check_run(db, workspace, run_id, units=units_per_call)
+            self._check_run(db, workspace, run_id, units=units_per_call, require_budget=require_budget)
             row = db.execute(
                 "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
             ).fetchone()

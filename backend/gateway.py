@@ -316,7 +316,10 @@ def create_app(env=None, *, transport=None):
             now = int(time.time())
             if body.tool not in tools or body.agent not in agents or not now < body.expires_at <= now + 86400:
                 raise HTTPException(422, "invalid_action_scope")
-            return app.state.actions.issue(workspace, binding=tools[body.tool].binding(body.arguments),
+            handler = tools[body.tool]
+            handler.verify_units(body.arguments, body.units_per_call)
+            return app.state.actions.issue(workspace, binding=handler.binding(body.arguments),
+                                           require_budget=handler.unit_field is not None,
                                            **body.model_dump(exclude={"arguments"}))
 
         @app.post("/v1/action-runs", dependencies=[Depends(trusted)])

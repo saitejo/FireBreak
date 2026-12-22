@@ -1,4 +1,63 @@
-# Firebreak · A4 authorization architecture
+# Firebreak · Authorization for multi-agent workflows
+
+A workflow can have several agents, several grants and several tools. The gateway decides whether each proposed action may consume **one more piece of shared authority**. A trusted issuer defines the workflow, acceptable arguments and unit costs. The gateway records the decision before any handler receives a request. An operator can stop the run, authorize a reviewed external action or recover a verified receipt.
+
+Consider a researcher reading three records and a writer sending a summary. The backend assigns both agents the same run, budgets three private records and five external recipients, and grants an exact list of recipients. Once the read is reserved, sending requires a separate human review. A confirmed three-person send leaves room for two recipients across all remaining grants. An ambiguous three-person send costs the same and also holds its grant. A second grant for a three-person batch cannot fit. This relies on trustworthy counts, shared context boundaries and honest handler classification.
+
+```mermaid
+flowchart LR
+    I[Trusted workflow service] -->|run budget and exact grants| G
+    A[Agent A] -->|scoped invocation| G[Gateway]
+    B[Agent B] -->|scoped invocation| G
+    O[Operator] -->|review or stop| G
+    G -->|atomic reservation| L[(SQLite ledger)]
+    L -->|fresh only| H[Fixed customer HTTPS handler]
+    H -->|matching result or unknown| L
+    O -->|verify receipt through gateway| R[Read-only lookup]
+    R --> H
+```
+
+## What the gateway can establish
+
+1. An issuer authenticates the business request independently. It chooses one stable run ID per shared context. Require budgets with `FB_REQUIRE_RUN_BUDGET=yes`. Create the run before any grant. Without this setting, legacy runs may still use one-unit grants without a run cap.
+2. Each immutable grant binds a workspace, agent, run, expiry, call count and unit cost. Its digest covers the registered tool, version, effect, fixed destination and canonical JSON arguments. Expiry is within 24 hours. Agents cannot supply a handler URL or unit charge at execution time. The registry and trusted handler determine actual behavior.
+3. The gateway serializes fresh reservations through SQLite `BEGIN IMMEDIATE`. It checks identity and binding before replay. A matching replay returns only the operation identifier and status. A fresh action must satisfy all admission rules, including revocation, permanent run stop, call count, exposure, outstanding mutations and privacy review. Reservation, audit event, grant increment and usage totals commit together.
+4. The gateway then sends one request with the operation ID as its idempotency key. A completed result can be returned to the initial caller. Result bodies are not persisted. Timeout, crash or malformed reply consumes capacity and can leave a pending or unknown operation. A trusted receipt lookup can advance it to completed. A late timeout cannot undo that state.
+5. An operator stop is permanent for that run. New admissions and approvals cease after the stop commits. A reservation already committed can still be dispatched. Freeze downstream credentials separately when incident response requires it.
+
+## Two different quantities must be conserved
+
+For a grant g, let n(g) denote its number of admitted operations and m(g) its maximum calls. Let c(g) be its issuer-defined positive integer cost and e(g) one of the four effects. For a budgeted run r, define its gross unit vector U and cap vector B, ordered by public reads, private reads, internal writes and external actions.
+
+```text
+U[r,e] = Σ c(g) n(g)   over grants in r whose bound effect is e
+0 ≤ n(g) ≤ m(g)                  0 ≤ U[r,e] ≤ B[r,e]
+admit(g) requires n(g) + 1 ≤ m(g) and U[r,e(g)] + c(g) ≤ B[r,e(g)]
+```
+
+The empty ledger satisfies both inequalities. Induct on committed reservations in writer order. A fresh reservation increases one n by one and one U by c, after both checks. No other coordinate changes. A rollback changes neither. Replay, denial, receipt lookup and completion add no capacity. Therefore every committed prefix obeys both bounds. This is a deterministic admission bound for declared units. A bound on actual recipients additionally requires the handler to enforce the exact recipient expansion and the issuer to use a conservative charge. A mailing list with mutable membership needs independent validation or explicit expansion before approval.
+
+With A17 the registry can require `unit_field`, a nonempty top-level array of explicit identifiers. The gateway independently checks the cost at issuance. Binding the arguments and field makes that check apply to the exact subsequent invocation. Counting list entries cannot measure indirect effects such as forwarding or resolving a group. The customer handler must enforce that contract. See the [miscount experiment](../experiments/cost_validation.py).
+
+A16 maintains U and call counts using a [SQLite row trigger](https://www.sqlite.org/lang_createtrigger.html) and [UPSERT](https://www.sqlite.org/lang_upsert.html). It reconstructs a missing totals table on migration. Startup compares persisted totals with grouped operations and rejects mismatches. This adds an indexed write per reservation and linear verification work at startup. See [measurements](../ARCHITECTURE_COMPARISONS.md) and [independent exposure model](EXPOSURE_ORACLE.md).
+
+## Review is a single-use state transition
+
+Let E(r) be the **number** of private-read reservations in r, including uncertain and pre-classification legacy operations. It counts events, independently of the unit cost of each read. A grant g with external effect in a run with E(r) greater than zero needs operator approval of the exact scope at the current pair (E(r), n(g)). The approval lasts at most 300 seconds and never outlasts the grant.
+
+A new private reservation increments E and invalidates all earlier reviews in that run. Using the reviewed grant increments n and consumes that exact approval, even on timeout. No two serialized reservations can consume the same pair. An expired approval cannot be renewed by replaying the same cursor. Use a newly reviewed grant only after checking for unresolved effects. The issuer must prevent duplicate real-world intent across distinct grants.
+
+This orders admissions. It cannot establish a semantic information-flow proof over an agent's memory. A write to an externally visible ticket must be classified as external. An agent able to transfer private context to a new, unrelated run is outside the guarantee. See the [independent policy comparison](DIFFERENTIAL.md), [review capacity simulation](REVIEW_QUEUE.md) and [pilot assessment](PILOT.md).
+
+## Deployment boundary
+
+Use one workspace on one durable volume and one worker. Keep issuer, operator, agent and handler credentials separate. Deny agent egress to alternate routes. Persist the issuer's canonical arguments privately for review and reconciliation. The ledger contains business identifiers and digests that can disclose low-entropy inputs to a reader. Isolate and encrypt storage and backups. Preserve versioned receipt endpoints until outstanding operations drain.
+
+The implementation assumes trusted storage and clocks, an honest issuer and accurate tool effects. Ledger rollback, administrator compromise, an alternative execution path, duplicate grants, wrong identity linkage, incorrectly charged batches or false handler receipts can invalidate these assumptions. The gateway neither trains on production requests nor delegates authorization to a model. [Integration](TOOLS.md) · [Run SDK](RUN_SDK.md) · [Deployment](../deploy/README.md).
+
+## Optional USD refund adapter
+
+Hybrid deployments require a disjoint set of agent credentials. A Stripe grant has its own limits and no general workflow ID. General tool stops, reviews and budgets cannot protect the separate refund route. Isolate the agent contexts as well as the credentials. The two operator snapshots are taken separately.
 
 A support agent can request a refund. Its only inputs are a grant ID, a stable request ID and an integer number of US cents. The trusted order service authenticates the customer, verifies ownership, checks refund eligibility and fixes the charge, agent, expiry and aggregate amount. Only the gateway has a Stripe key.
 
@@ -19,7 +78,7 @@ flowchart LR
 
 Use one customer, one provider account, one clock, one local durable volume and one gateway worker per installation. The marketing site runs in a different process, with a different data volume, credential and route set. The site cannot issue grants. Neither service imports the previous model, memory or attack-generation stack. A customer that leaves a second route to Stripe accessible to the agent has bypassed this design.
 
-## What a credential buys
+### Refund credentials
 
 | Principal | Allowed | Excluded |
 | --- | --- | --- |
@@ -30,7 +89,7 @@ Use one customer, one provider account, one clock, one local durable volume and 
 
 Agent identity comes from the bearer credential. An agent can use any remaining authority assigned to it if it knows the grant ID. Bind the grant and request IDs in trusted workflow code. Give distinct principals distinct credentials. Grants for the same charge add authority, so the issuer must deduplicate business approvals and protect against reissuing the same entitlement. A model score, a memory match or an operator narrative cannot increase authority.
 
-## The transaction boundary
+### Refund transaction boundary
 
 1. Reject ambiguous JSON and malformed amounts. Authenticate the caller and verify the grant's agent. The idempotency key is the tuple of workspace, agent and request ID. If that tuple exists, the same grant and amount return the existing record even after revocation. Changed parameters conflict.
 2. A fresh call acquires the SQLite writer lock before reading policy state. Check expiration, revocation, grant, day, outstanding and flow limits. Insert the pending operation, update balances and append an event in the same commit.
@@ -40,7 +99,7 @@ Agent identity comes from the bearer credential. An agent can use any remaining 
 
 The authorization instant is the reservation commit. Revocation cannot recall already admitted work. A forceful process stop, inconsistent backups or out-of-band provider activity require manual reconciliation. Stripe's [idempotency documentation](https://docs.stripe.com/api/idempotent_requests) describes finite key retention. The gateway retains request IDs locally and never automatically resends an uncertain POST.
 
-## Admission as a conservation law
+### Refund admission as a conservation law
 
 For operation i let xᵢ be positive cents, gᵢ its grant, dᵢ its UTC reservation day, sᵢ its status and tᵢ its integer reservation second. Define
 
@@ -78,7 +137,7 @@ Reject negative credit or a backward tick. Declines do not refund this credit. S
 
 The inverse problem is useful during onboarding. Given a sanitized chronological trace, compute the smallest B that preserves every request. [The exact linear scan](SIZING.md) is checked against a quadratic oracle on 500 seeded traces. A minimum larger than the accepted daily ceiling is an explicit infeasibility result. Revisit the workflow instead of silently relaxing a risk limit.
 
-## Validation and failure boundaries
+### Refund validation and failure boundaries
 
 [Finite state exploration](../experiments/model_check.py) exhausts the specified two-day abstraction. It does not validate SQLite, TLS, provider semantics or arbitrary interleavings of network callbacks. [Gateway tests](../backend/tests/test_gateway.py) use a synthetic HTTP transport. [Recovery checks](../backend/tests/test_recovery.py) verify consistency of three accounting balances against recorded operations at startup. They provide no protection against a malicious database administrator, a rolled-back but internally consistent snapshot, or changes to the flow bucket itself.
 

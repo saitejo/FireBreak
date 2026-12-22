@@ -50,3 +50,9 @@ Monitor 503 responses, denials, unresolved counts and age, disk capacity and clo
 ### Upgrading to separate identities
 
 Before switching an existing hybrid installation to A12, stop admission and inventory grants and unresolved operations in both ledgers. Keep historic finance identities in the refund mapping if receipts still depend on them. Rotate credentials and use fresh, separate tool identities. Retire old grants before resuming. Never distribute both agent credentials into one untrusted context. A refund does not participate in general run stops or reviews. Downgrading to a binary that ignores identity separation or stop records could reopen authority.
+
+### Shared workflow limits
+
+For new tool deployments set `FB_REQUIRE_RUN_BUDGET=yes`. Without it, legacy unbudgeted grants remain possible. Provision the four immutable caps through [the trusted issuer SDK](../docs/RUN_SDK.md) before issuance. Validate units independently and use the same unit within each effect. Legacy grants and reservations migrate as one unit each. Drain older batch workflows before changing a unit definition. Mandatory mode denies new admissions on existing unbudgeted runs. Existing receipt recovery is still available.
+
+Before enabling A16, take a consistent backup and allow startup time for the full ledger scan. Investigate any mismatch against issuer and handler records. Do not delete counters to clear an error. Moving to software that ignores weighted units or run limits can restore spent authority.

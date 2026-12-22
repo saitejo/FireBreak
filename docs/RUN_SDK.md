@@ -49,3 +49,23 @@ grant = issuer.issue(
 The trusted issuer must derive units from validated arguments and the effect's measurement policy. Units might represent recipients, records or items. Do not accept a model's asserted cost. Define consistent units for each effect and reject empty or oversized batches. The agent cannot set the cost at execution time.
 
 The operator's run view reports gross units used by effect. A fresh reservation consumes the grant's fixed units, including when the outcome is pending or unknown. Replay and reconciliation do not refund units. The call-count limit remains independent of the shared unit budget. Incorrect unit attribution can understate actual exposure.
+
+## Verify explicit batch counts at the gateway
+
+A17 supports an optional `unit_field` on a registered tool. For example, the following tool charges one unit per explicit recipient.
+
+```json
+{
+  "email.send": {
+    "url": "https://tools.example.invalid/send",
+    "token": "REPLACE_WITH_A_UNIQUE_SECRET_FROM_YOUR_VAULT",
+    "effect": "external",
+    "version": "v2",
+    "unit_field": "recipients"
+  }
+}
+```
+
+The trusted issuer sends `arguments={"recipients": ["a@example.invalid", "b@example.invalid"]}` with `units_per_call=2`. The gateway requires a preexisting run budget even for a single item. It independently compares the declared units to the length of that nonempty top-level array and rejects mismatches. Each element must be an integer or nonblank string. Duplicates cost one unit each. The handler must still validate addresses, permissions, optional cc/bcc fields, groups, forwarding and expansion. A counted tool must reject secondary or implicit destinations that escape this list.
+
+Changing the field changes the binding. Drain pending operations and preserve old receipt access before a registry change. A tool without this setting continues to rely on accurate issuer declarations. In one shared effect, choose a common unit across all tools. A cap on the number of recipients does not constrain the sensitivity of each message.
