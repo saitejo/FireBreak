@@ -93,3 +93,51 @@ def test_preflight_cli_json_exit_code() -> None:
     payload = json.loads(proc.stdout)
     assert "ok" in payload
     assert "checks" in payload
+
+
+def test_preflight_runtime_os_prod_valid_and_loopback_scorer() -> None:
+    env = _good_env()
+    env.update(
+        {
+            "FB_RUNTIME_OS": "yes",
+            "FB_LLM_MAX_BODY_BYTES": "262144",
+            "FB_LLM_UPSTREAM_URL": "https://api.openai.com/v1/chat/completions",
+            "FB_ANTHROPIC_UPSTREAM_URL": "https://api.anthropic.com/v1/messages",
+            "FB_EXTERNAL_SCORER_URL": "http://127.0.0.1:11434/v1/chat/completions",
+            "FB_LLM_UPSTREAM_API_KEY": "llm_" + "X1y2Z3a4B5c6D7e8F9g0H1i2J3k4L5m6",
+        }
+    )
+    report = run_preflight(env=env, prod=True)
+    assert report["ok"] is True
+    assert report["summary"]["fail"] == 0
+    assert report["summary"]["warn"] == 0
+
+
+def test_preflight_runtime_os_rejects_bad_limits_http_upstream_and_key_reuse() -> None:
+    env = _good_env()
+    env.update(
+        {
+            "FB_RUNTIME_OS": "yes",
+            "FB_LLM_MAX_BODY_BYTES": "9999999",
+            "FB_LLM_UPSTREAM_URL": "http://llm.internal.acme.io/v1/chat/completions",
+            "FB_EXTERNAL_SCORER_URL": "http://scorer.internal.acme.io/score",
+            "FB_LLM_UPSTREAM_API_KEY": env["FB_OPERATOR_TOKEN"],
+        }
+    )
+    report = run_preflight(env=env, prod=True)
+    assert report["ok"] is False
+    statuses = {c["name"]: c["status"] for c in report["checks"]}
+    assert statuses["runtime_max_body_bytes"] == "fail"
+    assert statuses["fb_llm_upstream_url"] == "fail"
+    assert statuses["fb_external_scorer_url"] == "fail"
+    assert statuses["runtime_upstream_key_separation"] == "fail"
+
+
+def test_preflight_runtime_os_shadow_mode_warns_without_tools_in_dev() -> None:
+    env = _good_env()
+    env["FB_RUNTIME_OS"] = "yes"
+    env["FB_TOOLS"] = ""
+    report = run_preflight(env=env, prod=False)
+    assert report["ok"] is True
+    statuses = {c["name"]: c["status"] for c in report["checks"]}
+    assert statuses["runtime_shadow_onboarding"] == "warn"

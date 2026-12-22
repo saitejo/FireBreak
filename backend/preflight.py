@@ -26,6 +26,7 @@ CREDENTIAL_ENV_VARS = (
     "FB_OPERATOR_TOKEN",
     "FB_REFUND_AGENT_TOKEN",
 )
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 @dataclass
@@ -232,6 +233,110 @@ def check_tools_registry(env: Mapping[str, str], prod: bool) -> CheckResult:
     return CheckResult("fb_tools_registry", "pass", f"Validated {len(tools)} tool definitions in FB_TOOLS.")
 
 
+def check_runtime_os(env: Mapping[str, str], prod: bool) -> list[CheckResult]:
+    results: list[CheckResult] = []
+    raw_flag = env.get("FB_RUNTIME_OS", "no").strip().lower()
+    if raw_flag not in ("yes", "no"):
+        results.append(
+            CheckResult(
+                "fb_runtime_os",
+                "fail",
+                f"FB_RUNTIME_OS must be 'yes' or 'no'; got {raw_flag!r}.",
+            )
+        )
+        return results
+    if raw_flag != "yes":
+        results.append(CheckResult("fb_runtime_os", "pass", "FB_RUNTIME_OS disabled (no)."))
+        return results
+
+    results.append(CheckResult("fb_runtime_os", "pass", "FB_RUNTIME_OS=yes enabled."))
+
+    # Validate FB_LLM_MAX_BODY_BYTES (8192 <= n <= 1_048_576).
+    raw_bytes = env.get("FB_LLM_MAX_BODY_BYTES", "").strip()
+    if raw_bytes:
+        try:
+            n_bytes = int(raw_bytes)
+        except ValueError:
+            results.append(
+                CheckResult("runtime_max_body_bytes", "fail", f"FB_LLM_MAX_BODY_BYTES must be an integer; got {raw_bytes!r}.")
+            )
+        else:
+            if 8192 <= n_bytes <= 1_048_576:
+                results.append(CheckResult("runtime_max_body_bytes", "pass", f"FB_LLM_MAX_BODY_BYTES={n_bytes}."))
+            else:
+                results.append(
+                    CheckResult(
+                        "runtime_max_body_bytes",
+                        "fail",
+                        f"FB_LLM_MAX_BODY_BYTES must be between 8192 and 1048576; got {n_bytes}.",
+                    )
+                )
+
+    # Validate upstream LLM URLs (HTTPS required in production, no placeholder hosts).
+    for var in ("FB_LLM_UPSTREAM_URL", "FB_ANTHROPIC_UPSTREAM_URL"):
+        url = env.get(var, "").strip()
+        if not url:
+            continue
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if not parsed.scheme or not host:
+            results.append(CheckResult(var.lower(), "fail", f"{var} is not a valid URL: {url!r}."))
+        elif host in PLACEHOLDER_HOSTS or "REPLACE_ME" in url.upper():
+            results.append(CheckResult(var.lower(), "fail", f"{var} uses placeholder host ({host})."))
+        elif prod and parsed.scheme != "https":
+            results.append(CheckResult(var.lower(), "fail", f"{var} must use HTTPS in production (got {parsed.scheme})."))
+        else:
+            results.append(CheckResult(var.lower(), "pass", f"{var} validated ({parsed.scheme}://{host})."))
+
+    # Validate optional FB_EXTERNAL_SCORER_URL (HTTPS in prod or loopback for local Ollama/vLLM).
+    scorer_url = env.get("FB_EXTERNAL_SCORER_URL", "").strip()
+    if scorer_url:
+        parsed = urlparse(scorer_url)
+        host = (parsed.hostname or "").lower()
+        if not parsed.scheme or not host:
+            results.append(CheckResult("fb_external_scorer_url", "fail", f"FB_EXTERNAL_SCORER_URL is not a valid URL: {scorer_url!r}."))
+        elif host in PLACEHOLDER_HOSTS or "REPLACE_ME" in scorer_url.upper():
+            results.append(CheckResult("fb_external_scorer_url", "fail", f"FB_EXTERNAL_SCORER_URL uses placeholder host ({host})."))
+        elif prod and parsed.scheme != "https" and host not in LOOPBACK_HOSTS:
+            results.append(
+                CheckResult(
+                    "fb_external_scorer_url",
+                    "fail",
+                    f"FB_EXTERNAL_SCORER_URL must use HTTPS or loopback in production (got {parsed.scheme}://{host}).",
+                )
+            )
+        else:
+            results.append(CheckResult("fb_external_scorer_url", "pass", f"FB_EXTERNAL_SCORER_URL validated ({parsed.scheme}://{host})."))
+
+    # Ensure FB_LLM_UPSTREAM_API_KEY is distinct from Firebreak control tokens.
+    llm_key = env.get("FB_LLM_UPSTREAM_API_KEY", "").strip()
+    if llm_key:
+        reused_with = [k for k in ("FB_OPERATOR_TOKEN", "FB_ISSUER_TOKEN", "FB_AGENT_TOKEN") if env.get(k, "") == llm_key]
+        if reused_with:
+            results.append(
+                CheckResult(
+                    "runtime_upstream_key_separation",
+                    "fail",
+                    f"FB_LLM_UPSTREAM_API_KEY must be distinct from {', '.join(reused_with)}.",
+                )
+            )
+        else:
+            results.append(
+                CheckResult("runtime_upstream_key_separation", "pass", "FB_LLM_UPSTREAM_API_KEY is distinct from gateway tokens.")
+            )
+
+    # Warn (never fail) if FB_TOOLS is empty during Day-1 shadow-mode onboarding.
+    if not env.get("FB_TOOLS", "").strip():
+        results.append(
+            CheckResult(
+                "runtime_shadow_onboarding",
+                "warn",
+                "FB_TOOLS is empty; standalone FB_RUNTIME_OS=yes is running in Day-1 shadow/proxy mode.",
+            )
+        )
+    return results
+
+
 def run_preflight(
     env: Mapping[str, str] | None = None,
     db_path: str | None = None,
@@ -244,6 +349,7 @@ def run_preflight(
     checks.extend(check_enforcement_flags(e, prod=prod))
     checks.append(check_signing_key(e, prod=prod))
     checks.append(check_tools_registry(e, prod=prod))
+    checks.extend(check_runtime_os(e, prod=prod))
 
     n_fail = sum(1 for c in checks if c.status == "fail")
     n_warn = sum(1 for c in checks if c.status == "warn")

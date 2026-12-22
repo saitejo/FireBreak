@@ -73,3 +73,16 @@ The new `parent_run_id` parameter establishes one immutable level of delegation,
 - Drain old workers and take an offline backup. The new writer epoch rejects pre-A20 mutation SQL. Inspect unkeyed pending, unknown and completed work with the business owner before creating any replacement grant. An existing operation cannot be safely matched by argument equality. Do not assign a new ID to retry an unverified action.
 - Set `FB_REQUIRE_ACTION_INTENT=yes` for the general action gateway. This stores a durable flag in the actions database at startup. Turning the environment variable off later cannot relax the policy, even for an earlier A20 worker attached to that volume. Verify on an isolated copy before opting in. Preexisting unkeyed writes and external actions cannot make new reservations. Scoped replay and reconciliation still work. The optional Stripe adapter is separate.
 - Without opt-in, explicit IDs are protected but unkeyed actions remain possible. The one-way policy applies to the entire actions database. Keep one workspace per volume. Avoid manual deletion, replay of old snapshots or mixed versions. Retain the operation log and plan disk growth. See [intent guarantees](../docs/INTENTS.md).
+
+## Enable Full Runtime Protection (`FB_RUNTIME_OS=yes`)
+
+Set `FB_RUNTIME_OS=yes` in `gateway` mode to enable the drop-in OpenAI/Anthropic proxy (`/v1/chat/completions`, `/v1/messages`), pre-LLM domain/injection filtering, field-level taint isolation, output leak redaction/blocking, shadow auto-discovery, memory quarantine, and Red-Team self-immunization alongside the existing tool ledger.
+
+- `FB_RUNTIME_OS=yes` (default `no`): enables `/v1/runtime/*`, `/v1/chat/completions`, and `/v1/messages`. Can start standalone without `FB_TOOLS` for Day-1 shadow-mode onboarding.
+- `FB_LLM_MAX_BODY_BYTES=262144` (range `8192`–`1048576`): applies only to LLM proxy and `/v1/runtime/*` routes; `/v1/actions`, `/v1/refunds`, and `/mcp` remain strictly capped at `8192` bytes.
+- `FB_LLM_UPSTREAM_URL` / `FB_ANTHROPIC_UPSTREAM_URL`: HTTPS upstream endpoints required in production (no placeholder hosts).
+- `FB_LLM_UPSTREAM_API_KEY` / `FB_ANTHROPIC_UPSTREAM_API_KEY`: distinct upstream provider keys (never reuse `FB_OPERATOR_TOKEN`, `FB_ISSUER_TOKEN`, or `FB_AGENT_TOKEN`).
+- `FB_EXTERNAL_SCORER_URL` (optional): gray-band external guard endpoint (HTTPS in production, or loopback for local Ollama/vLLM).
+- `FB_CANARY_SECRET` (optional): HMAC secret for per-turn system-prompt leak canaries.
+
+Run `python -m backend.preflight --json --env production` before starting traffic to validate credentials, TLS endpoints, SQLite `json_each`/WAL settings, and body limits.

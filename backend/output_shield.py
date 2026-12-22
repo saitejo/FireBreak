@@ -22,6 +22,7 @@ import hmac
 import re
 from dataclasses import dataclass, field
 from typing import Iterable
+from urllib.parse import unquote, urlsplit
 
 from backend.normalize import canonicalize
 
@@ -64,6 +65,8 @@ _CODE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _B64_CAND_RE = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
 _HEX_CAND_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}){8,}\b")
+_MD_LINK_RE = re.compile(r"(!?)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+_SUSPICIOUS_BLOB_RE = re.compile(r"(?:[A-Za-z0-9+/_-]{24,}={0,2}|%[0-9A-Fa-f]{2}|[0-9a-fA-F]{24,})")
 
 
 @dataclass
@@ -73,6 +76,7 @@ class OutputShieldConfig:
     restricted_values: tuple[str, ...] = ()
     block_on_secret_leak: bool = False
     scan_code: bool = True
+    block_markdown_exfil: bool = True
 
 
 @dataclass
@@ -265,16 +269,103 @@ def _scan_insecure_code(text: str) -> list[str]:
     return found
 
 
+def _url_decode_bounded(url: str, max_depth: int = 2) -> str:
+    cur = url
+    for _ in range(max_depth):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
+def _scan_markdown_exfil(
+    text: str,
+    config: OutputShieldConfig,
+    *,
+    canary: str | None,
+) -> tuple[bool, str, list[str], int]:
+    """Check Markdown images and links for URL-based exfiltration.
+
+    Returns (blocked, updated_text, reasons, redacted_count).
+    """
+    reasons: list[str] = []
+    redacted_count = 0
+    replacements: list[tuple[int, int, str]] = []
+
+    for m in _MD_LINK_RE.finditer(text):
+        is_image = m.group(1) == "!"
+        raw_url = m.group(3)
+        parsed = urlsplit(raw_url)
+        if parsed.scheme.lower() not in ("http", "https"):
+            continue
+
+        decoded_url = _url_decode_bounded(raw_url, max_depth=2)
+        target_surface = f"{urlsplit(decoded_url).path}?{urlsplit(decoded_url).query}" if "?" in decoded_url else urlsplit(decoded_url).path
+        url_views = _collect_detection_views(f"{decoded_url}\n{target_surface}")
+
+        # Hard-block if URL carries canary, system-prompt overlap, secrets/PII, or restricted values
+        if canary and _has_canary_leak(url_views, canary):
+            return True, "", ["markdown_exfil_leak", "canary_leak"], 0
+        if _has_system_prompt_leak(url_views, config.system_prompt):
+            return True, "", ["markdown_exfil_leak", "system_prompt_leak"], 0
+
+        _, secret_reasons, sec_count = _redact_secrets_and_pii(decoded_url, config.restricted_values)
+        if sec_count > 0:
+            return True, "", ["markdown_exfil_leak", *secret_reasons], sec_count
+        # Also check decoded base64/hex payloads inside URL query/path
+        for view in url_views:
+            _, view_sec_reasons, view_sec_count = _redact_secrets_and_pii(view, config.restricted_values)
+            if view_sec_count > 0:
+                return True, "", ["markdown_exfil_leak", *view_sec_reasons], view_sec_count
+
+        # For external markdown images with query strings or suspicious encoded blobs, redact
+        if config.block_markdown_exfil and is_image and (parsed.query or _SUSPICIOUS_BLOB_RE.search(target_surface)):
+            replacements.append((m.start(), m.end(), REDACTION_MARKER))
+            redacted_count += 1
+            if "markdown_image_exfil_redacted" not in reasons:
+                reasons.append("markdown_image_exfil_redacted")
+
+    if not replacements:
+        return False, text, [], 0
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end, repl in replacements:
+        parts.append(text[cursor:start])
+        parts.append(repl)
+        cursor = end
+    parts.append(text[cursor:])
+    return False, "".join(parts), reasons, redacted_count
+
+
 def scan_output(
     text: str,
     config: OutputShieldConfig,
     *,
     canary: str | None = None,
 ) -> OutputDecision:
-    """Scan model output for canary leaks, system-prompt leaks, secrets/PII, and insecure code."""
+    """Scan model output for canary leaks, system-prompt leaks, secrets/PII, markdown exfil, and insecure code."""
     views = _collect_detection_views(text)
     reasons: list[str] = []
     risk_delta = 0.0
+
+    # (0) Markdown external-image / link URL exfiltration
+    md_blocked, text_after_md, md_reasons, md_redacted = _scan_markdown_exfil(
+        text, config, canary=canary
+    )
+    if md_blocked:
+        return OutputDecision(
+            allowed=False,
+            action="block",
+            sanitized_text="",
+            reasons=md_reasons,
+            redacted_count=md_redacted,
+            risk_delta=1.0,
+        )
+    if md_reasons:
+        reasons.extend(md_reasons)
+        risk_delta += 0.35
 
     # (a) Canary leak -> hard-block
     if canary and _has_canary_leak(views, canary):
@@ -303,7 +394,8 @@ def scan_output(
         )
 
     # (c) Secrets, PII & dynamic restricted values
-    sanitized, secret_reasons, redacted_count = _redact_secrets_and_pii(text, config.restricted_values)
+    sanitized, secret_reasons, secret_redacted = _redact_secrets_and_pii(text_after_md, config.restricted_values)
+    redacted_count = md_redacted + secret_redacted
     if secret_reasons:
         reasons.extend(secret_reasons)
         risk_delta += min(0.8, 0.25 * len(secret_reasons))

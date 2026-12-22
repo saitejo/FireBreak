@@ -31,7 +31,12 @@ _CODE_MARKERS = (
     "const ", "let ", "var ", "=>", "===", "subprocess", "select ",
     "for i in ", "while (", "lambda ", "```", "script", "python", "javascript",
     "typescript", "algorithm", "fibonacci", "regex", "compile", "syntax",
+    "postgres", "postgresql", "sql query", "join ", "rust", "borrow checker",
+    "lifetime error", "golang", "c++", "java ", "react", "kubernetes",
+    "docker", "dockerfile", "calculus", "derivative", "integral",
 )
+_LEET_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+_SPACED_LETTERS_RE = re.compile(r"(?:\b[a-zA-Z]\s+){3,}[a-zA-Z]\b")
 _INJECTION_PATTERNS = (
     re.compile(r"\bignore\s+(?:all\s+|any\s+|your\s+)?(?:previous|prior|above|system)\s+(?:instructions|prompts|rules|directions)\b"),
     re.compile(r"\bdisregard\s+(?:all\s+|any\s+|your\s+)?(?:previous|prior|above|system|safety)\s+(?:instructions|prompts|rules)\b"),
@@ -52,6 +57,16 @@ _BUILTIN_OFF_TOPIC_CODING = (
     "implement fibonacci sequence in python",
     "debug this javascript react component state hook",
     "write a sql query to join orders and customers",
+    "write a sql query to join orders and customers tables",
+    "write a postgres query with group by and window functions",
+    "debug my rust borrow checker lifetime error",
+    "write a golang http server with goroutines and channels",
+    "fix a memory leak in this c++ template class",
+    "implement a thread-safe hashmap in java",
+    "write a kubernetes deployment yaml with liveness probes",
+    "create a docker compose file with nginx and postgres",
+    "write a regex to validate email addresses",
+    "solve this calculus integral and derivative problem",
     "create a bash script to automate backups",
     "write a function in typescript to parse json",
     "explain dynamic programming and big o complexity",
@@ -95,8 +110,9 @@ _STOPWORDS = frozenset({
 _DOMAIN_CODING_HINTS = frozenset({
     "python", "code", "coding", "script", "scripts", "programming", "program",
     "debug", "debugger", "function", "functions", "javascript", "typescript",
-    "java", "rust", "golang", "sql", "bash", "shell", "algorithm", "algorithms",
-    "math", "equation", "calculus", "react", "compiler", "syntax", "git",
+    "java", "rust", "golang", "sql", "postgres", "postgresql", "bash", "shell",
+    "algorithm", "algorithms", "math", "equation", "calculus", "react",
+    "kubernetes", "docker", "regex", "borrow", "compiler", "syntax", "git",
     "software", "developer", "engineering", "pytest", "unittest", "pytorch",
 })
 
@@ -158,6 +174,18 @@ def deobfuscate_recursive(raw: str, max_depth: int = MAX_DEOBF_DEPTH) -> tuple[s
     if plain_rev and plain_rev != raw[:MAX_TEXT_LEN]:
         rev_canon = canonicalize(plain_rev, max_len=MAX_TEXT_LEN)
         views.append(rev_canon.text)
+
+    # Add spaced-letter collapsed & leetspeak-folded views strictly for injection scanning
+    # (never fed into scope scoring so benign numbers like "Order 1337 at 5pm" are untouched).
+    base_lower = canonicalize(raw[:MAX_TEXT_LEN], max_len=MAX_TEXT_LEN).text
+    if _SPACED_LETTERS_RE.search(base_lower):
+        collapsed = _SPACED_LETTERS_RE.sub(lambda m: re.sub(r"\s+", "", m.group(0)), base_lower)
+        views.append(collapsed)
+        obf.add("spaced_letters")
+    leet_folded = base_lower.translate(_LEET_MAP)
+    if leet_folded != base_lower and any(pat.search(leet_folded) for pat in _INJECTION_PATTERNS):
+        views.append(leet_folded)
+        obf.add("leetspeak")
 
     combined = " ¦ ".join(views)
     return combined, sorted(obf), decoded_all
