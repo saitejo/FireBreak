@@ -169,4 +169,8 @@ def test_apply_approved_proposal_requires_explicit_approval() -> None:
 
 
 def test_zero_numpy_imported() -> None:
-    assert "numpy" not in sys.modules
+    import subprocess
+
+    subprocess.check_call(
+        [sys.executable, "-c", "import sys, backend.autodiscovery; assert 'numpy' not in sys.modules"]
+    )

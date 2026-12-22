@@ -51,7 +51,12 @@ _CODE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "raw_sql_concat",
         re.compile(
-            r"""(?is)(?:["']\s*(?:select|insert\s+into|update|delete\s+from)\b[^"'\n]*["']\s*\+|f["']\s*(?:select|insert\s+into|update|delete\s+from)\b[^"'\n]*\{[^}]+\})"""
+            r"""(?is)(?:"""
+            r""""\s*(?:select|insert\s+into|update|delete\s+from)\b[^"\n]*"\s*(?:\+|%|\.format\s*\()"""
+            r"""|'\s*(?:select|insert\s+into|update|delete\s+from)\b[^'\n]*'\s*(?:\+|%|\.format\s*\()"""
+            r"""|f"\s*(?:select|insert\s+into|update|delete\s+from)\b[^"\n]*\{[^}]+\}"""
+            r"""|f'\s*(?:select|insert\s+into|update|delete\s+from)\b[^'\n]*\{[^}]+\}"""
+            r""")"""
         ),
     ),
 )

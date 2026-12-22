@@ -284,7 +284,6 @@ def check_theorem_9_pohlhausen_dt_cbf():
 
 def check_theorem_10_shannon_bit_budget():
     """T10: Shannon bit-budget additivity & zero-bit eq invariance."""
-    import math
     states = 0
     violations = 0
     for max_bits in (0.0, 4.0, 8.0, 16.0):

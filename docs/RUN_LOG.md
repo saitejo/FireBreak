@@ -42,7 +42,27 @@
 - **Group-commit WAL benchmark (`docs/group-commit-bench.json`, `synchronous=FULL`, 1,000 exact rows):** `bs=1` `12,269.5 ops/s` → `bs=8` `52,456.84` (**`4.28×`**) → `bs=32` `171,999.87` (**`14.02×`**) → `bs=64` **`252,714.02 ops/s` (`20.60×`, `p99=0.2812 ms`)**.
 - Total suite: **`524` tests, `0` warnings**.
 
-## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
+## Wave 12 — End-to-End Platform Build (`cdd07b5` → current `work_best`)
+- **Design & Competitor Research (`700aa0d`, `85bae73`):** `docs/COMPETITOR_LANDSCAPE_2026.md`, `docs/superpowers/specs/2026-12-22-dual-channel-agent-os-design.md`, `docs/superpowers/plans/2026-12-22-firebreak-end-to-end-platform.md`.
+- **Core Pure-Python Runtime Engine (zero `numpy` required in minimal Docker/CI):**
+  - `backend/runtime_ingress.py` — recursive bounded de-obfuscation (depth ≤ 3) + sparse char/word/structural classifier + domain centroid distance + split-conformal uncertainty band + auto-scope compiler (`compile_app_profile`).
+  - `backend/external_scorer.py` — pluggable open-weight / neural scorer protocol (`CallableScorer`, `OpenAICompatibleGuardScorer` with timeout & circuit breaker, `GrayBandTracker`).
+  - `backend/dual_channel.py` — `TRUSTED_CONTROL` / `USER_INPUT` / `UNTRUSTED_DATA` envelopes, auto-quarantine of tool outputs, field-level control-vs-data taint separation, pre-taint intent alignment lock.
+  - `backend/output_shield.py` — per-turn HMAC system-prompt canary + 6-word/24-char shingle overlap blocker (plain, Base64, hex, ROT13, homoglyph, reversed) + in-place secret/PII/restricted-value redactor + static insecure-code scanner.
+  - `backend/autodiscovery.py` — shadow-mode traffic observer inferring tool effects, `control`/`data` argument roles, candidate compartments, schema hashes, and unsigned draft proposals (zero silent auto-promotion).
+  - `backend/redteam_trainer.py` + `training/train_neural_guard.py` — adaptive Red-Team vs. Blue-Team self-immunizing trainer combining Thompson-sampling mutators + confirmed production hard negatives + frozen-holdout regression gate (rejects poisoned batches) + optional neural fine-tuning/ONNX CLI.
+  - `backend/actions.py` + `backend/llm_proxy.py` + `backend/gateway.py` — opt-in `FB_RUNTIME_OS=yes` standalone/integrated gateway exposing 1-line drop-in `POST /v1/chat/completions` (OpenAI + buffered-verified SSE streaming), `POST /v1/messages` (Anthropic), `/v1/runtime/*` lifecycle/shadow/memory/redteam/telemetry endpoints, SQLite persistence (`SIGKILL`-safe), and unified Merkle-chained audit events.
+  - `sdk/runtime.py`, `examples/food_delivery_agent_e2e.py`, `examples/support_agent_runtime_e2e.py`, `frontend/src/OperatorConsole.tsx` (5 new runtime/shadow/memory/redteam/Merkle panels).
+- **139-Case Adversarial & Utility Benchmark (`docs/runtime-e2e-bench.json`, `numpy_loaded: false`):**
+  - Food-delivery benign `12/12 (100%)`, off-topic blocked at 0 tokens `14/15 (93.3%, 629 tokens saved; 1 landed in gray-band monitor)`; support benign `8/8 (100%)`, off-topic `7/8 (87.5%, 310 tokens saved)`; coding assistant Python allowed `8/8 (100%)`.
+  - Direct & obfuscated prompt injections (plain, Base64, nested Base64+URL, homoglyph, zero-width, ROT13, reversed): **`42/42 (100%)`**.
+  - Dual-channel field-level taint: benign email-to-ticket **`8/8 (100%)`** allowed; control-field taint **`6/6 (100%)`** blocked; post-taint intent drift **`4/4 (100%)`** blocked; restricted egress **`4/4 (100%)`** blocked.
+  - Output shield: clean replies **`6/6 (100%)`**; prompt & canary extraction **`7/7 (100%)`** blocked; secrets/PII/restricted values **`6/6 (100%)`** redacted; insecure generated code **`5/5 (100%)`** blocked.
+  - Red-Team regression gate: poisoned batch rejected (`after_benign_fpr=0.875 > 0.05`); un-augmented self-play honestly rejected when polite-framing FPR exceeded 5% (`0.625 → 0.125` after neutral benign-frame augmentation, zero holdout leakage).
+  - CPU latencies: ingress `p50=0.16ms / p95=0.25ms`, dual-channel `p50=0.007ms / p95=0.012ms`, output shield `p50=0.11ms / p95=0.20ms`.
+- **Full CI/CD Verification:** `ruff check` (0 errors across entire repo), full `pytest -q` (**`577 passed in 58.39s`**, 0 failures), `eval_benchmark.py` (**PASS**: agent hijacks `100% → 0%`, text attacks `34.2% → 3.1%`, benign `100%`), `verify_release.py` (**PASS**: 2 isolated real-TCP services + 15 layout checks), `frontend` `oxlint` (0 warnings / 0 errors) + Vite build (`150ms`), `backend.preflight` (`ok: true`, 0 failures). Also fixed `deploy/Dockerfile` (copies all new runtime `backend/*.py` + `sdk/`) and `.github/workflows/ci.yml` (triggers on `work_best`).
+
+## Active Swarm Workers (`Gemini Neon (XHigh)` coordinator, `Gemini Helium (Medium)` workers)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)
 - `ledger-impl`, `bench-prep`, `sdk-mcp`, `verifier`, `console-ui`, `comp-intel`, `novelty-critic`, `epi-kelly-lab` (waiting)
 

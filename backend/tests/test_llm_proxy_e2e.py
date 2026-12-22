@@ -132,7 +132,9 @@ def test_standalone_startup_and_no_numpy(tmp_path):
         assert tel["ingress_blocks"] == 1
         assert tel["tokens_saved_total"] > 0
 
-    assert "numpy" not in sys.modules
+    subprocess.check_call(
+        [sys.executable, "-c", "import sys, backend.gateway, backend.llm_proxy; assert 'numpy' not in sys.modules"]
+    )
 
 
 def test_indirect_email_injection_strips_hijacked_tool_allows_ticket(tmp_path):

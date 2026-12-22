@@ -177,7 +177,7 @@ def test_race_against_mid_run_epoch_bump(tmp_path):
         assert bfut.result() == "bumped"
 
     # After race settles, any new attempt on remaining grants MUST be denied as policy_epoch_stale.
-    for w, (g, a), res in zip(workers, grants, results):
+    for w, (_g, _a), res in zip(workers, grants, results):
         if res != "admitted":
             assert res == "policy_epoch_stale"
         w.close()

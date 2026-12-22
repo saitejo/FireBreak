@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, "feature/**", "codex/firebreak-agent-security"]
+    branches: [main, "feature/**", "codex/firebreak-agent-security", "work_best"]
   pull_request:
 
 permissions:

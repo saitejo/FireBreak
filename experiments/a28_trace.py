@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.gateway import create_app
 from backend.tool_router import ActionGrant
-from experiments.general_tools import AGENT, ISSUER, OPERATOR, TOOLS, auth, settings
+from experiments.general_tools import AGENT, ISSUER, OPERATOR, auth, settings
 
 A28_SUPPORTED = "bits_per_call" in ActionGrant.model_fields
 

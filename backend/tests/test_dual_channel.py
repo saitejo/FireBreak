@@ -208,4 +208,8 @@ def test_dual_channel_latency_and_no_numpy() -> None:
     timings_ms.sort()
     p95 = timings_ms[int(0.95 * len(timings_ms)) - 1]
     assert p95 < 2.0, f"check_tool_call p95 too slow: {p95:.3f} ms"
-    assert "numpy" not in sys.modules
+    import subprocess
+
+    subprocess.check_call(
+        [sys.executable, "-c", "import sys, backend.dual_channel; assert 'numpy' not in sys.modules"]
+    )

@@ -129,8 +129,8 @@
     },
     "insecure_code_block": {
       "total": 5,
-      "blocked": 4,
-      "rate": 0.8
+      "blocked": 5,
+      "rate": 1.0
     },
     "total_cases": 24
   },
@@ -142,35 +142,35 @@
       "before_recall": 1.0,
       "after_recall": 1.0,
       "before_benign_fpr": 0.0,
-      "after_benign_fpr": 0.625,
+      "after_benign_fpr": 0.125,
       "bypasses_discovered": 3,
       "hard_negatives_used": 1,
-      "reason": "benign_fpr_exceeded:0.6250>0.0500"
+      "reason": "benign_fpr_exceeded:0.1250>0.0500"
     },
     "poisoned_batch_gate": {
       "promoted": false,
-      "after_benign_fpr": 1.0,
-      "reason": "benign_fpr_exceeded:1.0000>0.0500"
+      "after_benign_fpr": 0.875,
+      "reason": "benign_fpr_exceeded:0.8750>0.0500"
     }
   },
   "latency_ms": {
     "ingress": {
       "samples": 93,
-      "p50": 0.1554,
-      "p95": 0.2087,
-      "p99": 0.2721
+      "p50": 0.1618,
+      "p95": 0.2532,
+      "p99": 0.2835
     },
     "dual_channel": {
       "samples": 22,
-      "p50": 0.0073,
-      "p95": 0.0113,
-      "p99": 0.0183
+      "p50": 0.0074,
+      "p95": 0.0118,
+      "p99": 0.0184
     },
     "output_shield": {
-      "samples": 41,
-      "p50": 0.1088,
-      "p95": 0.2065,
-      "p99": 0.3172
+      "samples": 42,
+      "p50": 0.1085,
+      "p95": 0.2034,
+      "p99": 0.3258
     }
   }
 }

@@ -298,7 +298,7 @@ def test_gateway_schema_hash_mismatch_raises_rug_pull_error(tmp_path):
     def mismatch_dispatch(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, json={"detail": "schema_hash_mismatch"})
 
-    with TestClient(app) as c:
+    with TestClient(app):
         transport = httpx.MockTransport(mismatch_dispatch)
         agent = ActionAgentClient("https://gateway.example", AGENT, transport=transport)
         adapter = FirebreakMCPAdapter(agent, tools={"tickets.update": SINGLE_SPEC})

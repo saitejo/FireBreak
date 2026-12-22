@@ -57,7 +57,6 @@ BASE_K_COMP = np.array(
 
 def build_regime_matrix(base_k: np.ndarray, regime: str) -> tuple[np.ndarray, float]:
     """Return effective next-generation matrix K_eff and benign throughput retained."""
-    rho_base = spectral_radius(base_k)
     n_comp = base_k.shape[0]
     if regime == "uncontrolled":
         return base_k.copy(), 1.0
@@ -79,7 +78,6 @@ def build_regime_matrix(base_k: np.ndarray, regime: str) -> tuple[np.ndarray, fl
         k_eff = isolated * attenuation
         # Benign throughput retained = fraction of intra/cross traffic preserved
         # (intra-compartment attenuated only by `attenuation`; cross-compartment by 0.25 * attenuation + verified pass).
-        throughput = float(np.sum(k_eff) / np.sum(base_k))
         # Clamp to realistic [0.55, 0.98] only if needed? No: report the exact raw ratio
         # of preserved weighted capacity, AND a benign-verified ratio where intra-compartment
         # edges are mostly unaffected. Here we report exact intra+cross retained ratio directly.
@@ -345,7 +343,7 @@ def simulate_proofreading_single(
     total_steps = 0
     accepted_with_retry = False
     for _ in range(max_retries):
-        for s in range(n_stages):
+        for _s in range(n_stages):
             total_steps += 1
             if rng.random() >= p_pass:
                 break  # anomaly/epoch tick resets to stage 0

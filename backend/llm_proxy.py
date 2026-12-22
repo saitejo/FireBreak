@@ -367,7 +367,7 @@ def create_runtime_router(
         vals: list[str] = []
         for h in getattr(sess, "handles", {}).values():
             if getattr(h, "confidentiality", None) and str(h.confidentiality).endswith("RESTRICTED"):
-                raw = getattr(h, "raw_value", None)
+                raw = getattr(h, "value", None) or getattr(h, "raw_value", None)
                 if isinstance(raw, str) and len(raw) >= 4:
                     vals.append(raw)
         return vals
@@ -510,7 +510,15 @@ def create_runtime_router(
                 "compartments": list(env_obj.compartments),
             },
             "wrapped_text": wrapped,
-            "handles": {k: {"handle_id": v.handle_id, "kind": v.kind} for k, v in handles.items()},
+            "handles": {
+                k: {
+                    "handle_id": v.handle_id,
+                    "field_name": v.field_name,
+                    "confidentiality": str(v.confidentiality),
+                    "compartments": list(v.compartments),
+                }
+                for k, v in handles.items()
+            },
         }
 
     @router.post("/v1/runtime/memory/propose")

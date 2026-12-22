@@ -1,7 +1,6 @@
 """Paired A23/A24 synthetic compound-action traces. No real providers are contacted."""
 import concurrent.futures
 import json
-from pathlib import Path
 import tempfile
 import threading
 import time

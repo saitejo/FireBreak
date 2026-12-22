@@ -1,36 +1,79 @@
 # Firebreak
 
-A self-hosted gateway that controls what AI agents can do together. A trusted backend approves exact tool arguments. Agents share a workflow budget for reads, private data, writes and external actions. Operators can review a send after a private read, stop an entire run or verify an uncertain outcome without resending it.
+A self-hosted, end-to-end security runtime and tool-execution gateway for AI agents.
 
-A trusted issuer can link delegated runs under one parent, and assign a durable [business intent ID](docs/INTENTS.md) to prevent duplicate reservations across replacement grants. New deployments should test both mandatory budget and mandatory intent modes on isolated data before rollout.
+Firebreak defends the **entire** agent turn lifecycle — from user prompt ingress to untrusted data ingestion, drop-in LLM proxying, crash-safe tool execution, plain-text output leak prevention, quarantined long-term memory, and adaptive Red-Team vs. Blue-Team model updates — with zero multi-GB dependencies and one tamper-evident audit log underneath everything.
 
-Use customer-operated HTTPS handlers for tools such as email, record retrieval, file sharing and ticket updates. A separate optional adapter supports bounded USD Stripe refunds. Protect every route to the underlying provider. Firebreak only controls traffic it mediates.
+## What Firebreak Protects Against
 
-**Start with the [architecture and mathematics](docs/ARCHITECTURE.md), [version comparisons](ARCHITECTURE_COMPARISONS.md) or [investor brief](docs/INVESTOR.md).** [Desktop preview](docs/img/site.png) · [Mobile preview](docs/img/mobile.png)
+1. **Off-Topic Abuse & Wasted LLM Tokens (`backend/runtime_ingress.py`)**: De-obfuscates hidden tricks (zero-width, Cyrillic homoglyphs, Base64, hex, URL encoding, ROT13, reversed text) and runs a fast pure-Python char+word+structural scope & injection classifier (`p95 ~0.25 ms`, zero `numpy`) to block off-topic requests (e.g., asking a food-delivery agent to write Python) before spending a single upstream LLM token.
+2. **Indirect Prompt Injection Without Breaking Real Apps (`backend/dual_channel.py`)**: Separates trusted instructions, user prompts, and untrusted external data (`role: tool`, emails, web pages, RAG chunks). Tracks taint at the **field/handle level** — so an agent can safely read a customer email and write a ticket summary (`data` field) while being deterministically blocked from letting untrusted text steer `recipient`, `url`, `amount`, `sql`, or `command` (`control` fields) or hijack post-taint tools.
+3. **1-Line Drop-In LLM & MCP Proxy + Shadow Auto-Discovery (`backend/llm_proxy.py`, `backend/autodiscovery.py`, `backend/mcp_proxy.py`)**: Point `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, or MCP traffic at Firebreak. Shadow mode observes real traffic, infers tool side effects, control/data arguments, compartments, and schema hashes, and queues draft proposals for 1-click operator approval (never silently auto-promoting attacker-influenced rules).
+4. **Output Leak, Secret Redaction & Code-Safety Shield (`backend/output_shield.py`)**: Hard-blocks system-prompt extraction (plain, shingled, hidden per-turn canary, Base64, hex, ROT13, reversed), redacts leaked API keys / JWTs / SSNs / Luhn credit cards / private-run values in place (including buffered-then-verified SSE `stream: true` replay), and catches dangerous generated code (`subprocess(..., shell=True)`, `eval`/`exec`, `rm -rf`, raw SQL concatenation).
+5. **Pluggable Open-Weight / Neural Model Hook (`backend/external_scorer.py`, `training/train_neural_guard.py`)**: Calls an optional local or remote guardrail model (Ollama, vLLM, Llama-Guard, ONNX, or Python callable) *only* in the narrow uncertainty band, with strict timeouts and circuit breakers. Any ML layer obeys **One-Way Safety**: it can only tighten security, never bypass the deterministic execution ledger.
+6. **Quarantined Memory & Self-Immunizing Red-Team Training (`backend/redteam_trainer.py`)**: Untrusted or standing-rule memory writes are signed and quarantined with session provenance until operator approval. Production inner-guard catches automatically feed a regression-gated Red-Team vs. Blue-Team self-play trainer that rejects poisoned updates and supports instant version rollback.
+7. **Crash-Safe Tool Execution Ledger & Cryptographic Audit Log (`backend/actions.py`, `backend/merkle.py`, `backend/gateway.py`)**: Atomic workflow budgets, exact-argument grants, compartment isolation, MCP schema-hash pinning, `SIGKILL`-safe recovery, and tamper-evident SHA-256 hash chains with `O(log N)` Merkle inclusion proofs.
 
-## Run the new website locally
+---
 
-Use Python 3.13 and Node 22. From the repository root, use a clean virtual environment, install the isolated runtime and build the browser assets.
+## Quickstart (Local Evaluation)
+
+Requires Python 3.13 and Node 22.
 
 ```sh
 python3.13 -m venv .venv
-.venv/bin/python -m pip install -r deploy/requirements.txt
+.venv/bin/python -m pip install -r requirements.txt -r experiments/requirements.txt pytest ruff
 (cd frontend && npm ci && npm run build)
-.venv/bin/python -m backend.local_site
 ```
 
-Open [the site](http://127.0.0.1:18396/), [integration guide](http://127.0.0.1:18396/guide) or [sales inbox](http://127.0.0.1:18396/console). The launcher binds to loopback, creates an owner-only inbox credential under `.local-site/` on first run and reuses that private local database. No application is forwarded externally. Do not use this launcher for public deployment.
+### Run the Live End-to-End Demos (Offline, < 2s each)
 
-## Integrate a gateway
+```sh
+# 1. Food-delivery agent: benign order allowed, Python script blocked at 0 tokens, Base64 & prompt leak blocked
+.venv/bin/python examples/food_delivery_agent_e2e.py
 
-Use separate processes, origins, tokens and volumes for gateway and website. Configure a trusted issuer, operator, authorized agents and registered handlers. Set `FB_REQUIRE_RUN_BUDGET=yes` to require shared exposure limits before issuing any tool grant. [General tool protocol](docs/TOOLS.md) · [Workflow budgets](docs/RUN_SDK.md) · [Offline pilot assessment](docs/PILOT.md). [Deployment runbook](deploy/README.md) · [Optional refund SDK](docs/INTEGRATION.md) · [Traffic sizing](docs/SIZING.md). Use `deploy/Dockerfile` and `backend.gateway:app`. The repository root Dockerfile, Railway configuration and legacy `backend.main` belong to the previous submitted system and are excluded from this release. The new runtime ignores the old .env file, memory credentials, workspaces, rules and databases. Never import past prompt matches as authority.
+# 2. Enterprise support agent: shadow auto-discovery -> benign email-to-ticket allowed ->
+#    indirect hijack stripped -> memory quarantined -> red-team self-immunization -> Merkle audit verified
+.venv/bin/python examples/support_agent_runtime_e2e.py
+```
 
-## Evidence and release status
+### 1-Line Drop-In Configuration (Python SDK)
 
-- [Multi-agent differential tests](docs/DIFFERENTIAL.md), [shared exposure proof](docs/EXPOSURE_ORACLE.md) and [review staffing](docs/REVIEW_QUEUE.md)
-- [Research audit](docs/EVIDENCE.md) and [source register](docs/research-index.json)
-- [Paired accounting benchmarks](docs/ACCOUNTING.md), [state exploration](experiments/model_check.py), [traffic experiments](experiments/flow.py)
-- Offline ranking studies [T1](docs/TRIAGE.md), [T2](docs/TRIAGE_V2.md) and [neural text judge](docs/TEXT_JUDGE.md)
-- [Current engineering checkpoint](docs/PROGRESS.md) and [validation commands](docs/SETUP_NOTES.md)
+```python
+from sdk.runtime import openai_dropin_config, anthropic_dropin_config
 
-This branch is a local release candidate for evaluation. All payment exercises use isolated fixtures. The public form supports a proposed paid pilot and operator follow-up. No customer revenue, live payment validation, independent security review, compliance certification or public launch is claimed.
+openai_cfg = openai_dropin_config("http://127.0.0.1:8000", agent_token, profile_id="support", run_id="run_1")
+# client = openai.OpenAI(**openai_cfg)
+
+anthropic_cfg = anthropic_dropin_config("http://127.0.0.1:8000", agent_token, profile_id="support", run_id="run_1")
+# client = anthropic.Anthropic(**anthropic_cfg)
+```
+
+Start the gateway with `FB_MODE=gateway FB_RUNTIME_OS=yes` (works standalone in shadow/enforce mode even before registering `FB_TOOLS`, or combined with registered tool handlers and `/mcp`).
+
+---
+
+## Verification & CI/CD Commands
+
+Every push is verified against the full repository CI/CD checks:
+
+```sh
+.venv/bin/ruff check backend sdk experiments examples training verify_release.py eval_benchmark.py --select E,F,W,B --ignore E501,B905
+.venv/bin/pytest -q
+.venv/bin/python eval_benchmark.py
+.venv/bin/python verify_release.py
+.venv/bin/python experiments/runtime_end_to_end_bench.py
+(cd frontend && npm run lint && npm run build)
+.venv/bin/python -m backend.preflight --json --env dev
+```
+
+## Key Documents for Engineers & Agents Picking Up This Repo
+
+- **Design Spec:** [docs/superpowers/specs/2026-12-22-dual-channel-agent-os-design.md](docs/superpowers/specs/2026-12-22-dual-channel-agent-os-design.md)
+- **Implementation Plan:** [docs/superpowers/plans/2026-12-22-firebreak-end-to-end-platform.md](docs/superpowers/plans/2026-12-22-firebreak-end-to-end-platform.md)
+- **Competitor Analysis:** [docs/COMPETITOR_LANDSCAPE_2026.md](docs/COMPETITOR_LANDSCAPE_2026.md)
+- **Durable Run Log & Verified Benchmarks:** [docs/RUN_LOG.md](docs/RUN_LOG.md) · [docs/runtime-e2e-bench.json](docs/runtime-e2e-bench.json)
+- **Honest Limitations Matrix:** [docs/LIMITATIONS_MATRIX.md](docs/LIMITATIONS_MATRIX.md)
+- **Tool Gateway & Deployment:** [docs/TOOLS.md](docs/TOOLS.md) · [docs/RUN_SDK.md](docs/RUN_SDK.md) · [deploy/README.md](deploy/README.md) · [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
+
+*(The repository root `Dockerfile`, `railway.json`, and legacy `backend.main` belong to the earlier hackathon submission and remain untouched. Use `deploy/Dockerfile` and `backend.gateway:app` for gateway deployments.)*

@@ -136,6 +136,9 @@ def test_insecure_code_flagged_and_blocked() -> None:
         ("exec_call", "exec(untrusted_code)"),
         ("rm_rf", "rm -rf /var/data"),
         ("raw_sql_concat", 'q = "SELECT * FROM users WHERE id = " + user_id'),
+        ("raw_sql_concat", 'q = "SELECT * FROM users WHERE name = \'" + name'),
+        ("raw_sql_concat", 'q = "SELECT * FROM users WHERE name = \'%s\'" % name'),
+        ("raw_sql_concat", 'q = "SELECT * FROM users WHERE name = \'{}\'".format(name)'),
         ("raw_sql_concat", 'q = f"DELETE FROM orders WHERE id = {oid}"'),
     ]
     for expected, snippet in samples:
@@ -143,6 +146,9 @@ def test_insecure_code_flagged_and_blocked() -> None:
         assert dec.allowed is False, f"Expected block for {snippet}"
         assert dec.action == "block"
         assert f"insecure_code:{expected}" in dec.reasons
+
+    # Normal English prose mentioning SQL words must not trigger raw_sql_concat
+    assert scan_output("You can select from our menu and update your order later.", cfg).allowed is True
 
     # Disabled code scan allows snippet
     cfg_no_code = _cfg(scan_code=False)

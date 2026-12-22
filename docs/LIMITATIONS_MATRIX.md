@@ -18,6 +18,10 @@
 | Split-brain two-process SQLite writes | **Closed** | `A31` POSIX `flock` (`FB_EXCLUSIVE_LOCK=yes`) + `A19–A30` trigger fences |
 | Multi-tenant cross-workspace leakage & production probes | **Closed** | `A32` `/healthz`, `/readyz`, `/metrics`, `test_a32_prod_ops.py` |
 | Storage lock-in to SQLite | **Contract closed** | `A33–A34` `LedgerBackend` protocol, `POSTGRES_SCHEMA_SQL`, `open_ledger()` |
+| Pre-LLM off-topic token waste & obfuscated direct injection | **Closed (CPU ML + pluggable neural hook)** | `runtime_ingress.py`, `external_scorer.py`, `docs/runtime-e2e-bench.json` (`42/42` obfuscated injections, `p95=0.25 ms`) |
+| Indirect prompt injection over-blocking normal support/email workflows | **Closed (field-level control vs data taint + pre-taint intent lock)** | `dual_channel.py`, `docs/runtime-e2e-bench.json` (`8/8` benign email-to-ticket allowed, `14/14` control/intent/egress attacks blocked) |
+| Plain-text system-prompt extraction, secret leaks & insecure generated code | **Closed (canary + shingles + in-place redaction + SSE buffering + code scan)** | `output_shield.py`, `llm_proxy.py`, `docs/runtime-e2e-bench.json` (`18/18` leak/secret/code cases caught) |
+| Manual rule-authoring burden & unsafe online retraining | **Closed (shadow auto-discovery proposals + regression-gated Red-Team self-play)** | `autodiscovery.py`, `redteam_trainer.py`, `test_llm_proxy_e2e.py` (poisoned batches rejected, zero silent merges) |
 
 ## 2. Requires External Infrastructure or Human Validation (Actionable Next Steps)
 1. **Multi-host Postgres HA runtime:** Schema, advisory-lock hash, RFC, and conformance suite are done (`A33–A34`); remaining work is provisioning a live PostgreSQL instance + `psycopg[binary]` and running `assert_storage_conformance` against it.

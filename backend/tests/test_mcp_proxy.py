@@ -3,14 +3,13 @@ import json
 import time
 
 import httpx
-import pytest
 from fastapi import Header, HTTPException
 from fastapi.testclient import TestClient
 
 from backend.gateway import create_app
 from backend.mcp_proxy import create_mcp_router
 from backend.tool_router import registry
-from experiments.general_tools import AGENT, ISSUER, OPERATOR, Handlers, auth, settings
+from experiments.general_tools import AGENT, ISSUER, Handlers, auth, settings
 
 PINNED_HASH = "a" * 64
 

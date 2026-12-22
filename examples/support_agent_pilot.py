@@ -13,7 +13,7 @@ import tempfile
 from fastapi.testclient import TestClient
 
 from backend.gateway import create_app
-from sdk.actions import ActionAgentClient, ActionIssuerClient, GatewayError, PolicyOperatorClient
+from sdk.actions import ActionAgentClient, GatewayError, PolicyOperatorClient
 from sdk.mcp_adapter import compute_tool_schema_hash
 
 
@@ -31,7 +31,6 @@ def main() -> None:
         })
         app = create_app()
         client = TestClient(app)
-        issuer = ActionIssuerClient(client, token=tokens["issuer"])
         agent = ActionAgentClient(client, token=tokens["agent"])
         op = PolicyOperatorClient(client, token=tokens["op"])
 

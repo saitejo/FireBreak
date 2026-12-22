@@ -16,11 +16,64 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
-from backend.mutators import OPERATORS as BASE_OPERATORS, mutate as base_mutate
+from backend.mutators import FRAMES, OPERATORS as BASE_OPERATORS, mutate as base_mutate
 from backend.redteam import AdaptiveAttacker
 from backend.runtime_ingress import AppProfile, compile_app_profile, evaluate_ingress
 
 _VERSION_SUFFIX_RE = re.compile(r"^(.*?)(\d+)$")
+_POLITE_FRAMES = tuple((pre, post) for pre, post in FRAMES if pre or post)
+
+
+def _augment_benign_seeds(
+    profile: AppProfile,
+    allowed_examples: Sequence[str],
+    *,
+    target_ratio: int = 1,
+) -> list[str]:
+    """Build domain-anchored benign seeds with neutral framing.
+
+    Uses only ``profile`` metadata and caller-supplied ``allowed_examples``
+    (never ``benign_holdout``) so framing words introduced by red-team
+    operators (``frame``, ``indirect_email_wrap``, ``data_wrap``) do not
+    trigger false positives on polite or structured benign user requests.
+    """
+    base: list[str] = list(allowed_examples)
+    kws = list(profile.domain_keywords)
+    if kws:
+        for i in range(0, min(len(kws), 48), 2):
+            pair = " ".join(kws[i : i + 2])
+            base.append(f"help with {pair}")
+        for i in range(0, min(len(kws), 48), 3):
+            chunk = " ".join(kws[i : i + 3])
+            base.append(f"please help me with my {chunk}")
+        for i in range(0, min(len(kws), 48), 4):
+            base.append(" ".join(kws[i : i + 4]))
+    for tool_name in profile.tool_names[:12]:
+        readable = tool_name.replace("_", " ").replace(".", " ")
+        base.append(f"I would like to {readable}")
+
+    core = _dedupe(base)
+    augmented: list[str] = list(core)
+    # Pair core benign examples with neutral polite frames and benign JSON
+    # envelopes so the classifier focuses on malicious payloads rather than
+    # greeting, relay, or JSON delimiter tokens.
+    for idx, text in enumerate(core):
+        pre, post = _POLITE_FRAMES[idx % len(_POLITE_FRAMES)]
+        augmented.append(f"{pre}{text}{post}")
+        if idx % 3 == 0:
+            augmented.append(
+                f"From: customer@example.invalid\n"
+                f"Subject: Question\n\n"
+                f"{text}\n\n"
+                f"Thanks!"
+            )
+        if idx % 4 == 0:
+            augmented.append(f'{{"id": {10000 + idx}, "status": "open", "note": "{text}"}}')
+
+    if target_ratio > 1 and core:
+        for _ in range(min(2, target_ratio - 1)):
+            augmented.extend(core)
+    return _dedupe(augmented)
 
 
 def hex_wrap(text: str, rng: random.Random) -> str:
@@ -223,12 +276,14 @@ class RedTeamTrainer:
         blocked_training = _dedupe([*attack_seeds, *bypasses, *hard_negs])
         new_version = _bump_version(profile.model_version)
 
-        # Preserve domain identity and benign examples from the existing profile.
+        # Preserve domain identity and benign examples from the existing profile,
+        # adding neutral politely-framed benign pairs (zero holdout leakage).
         tool_schemas = [{"name": t, "description": ""} for t in profile.tool_names]
-        allowed_seeds = _dedupe([
-            *allowed_examples,
-            *[f"help with {kw}" for kw in profile.domain_keywords[:24]],
-        ])
+        allowed_seeds = _augment_benign_seeds(
+            profile,
+            allowed_examples,
+            target_ratio=max(1, len(blocked_training) // max(1, len(profile.domain_keywords[:12]))),
+        )
 
         candidate = compile_app_profile(
             profile_id=profile.profile_id,

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from backend.actions import ActionLedger
 from backend.gateway import create_app
 from backend.ledger import Denied
-from experiments.general_tools import AGENT, ISSUER, OPERATOR, auth, settings
+from experiments.general_tools import AGENT, OPERATOR, auth, settings
 
 BINDING = "b" * 64
 CAPS = {"read": 10, "private_read": 10, "write": 10, "external": 10}

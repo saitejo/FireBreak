@@ -20,10 +20,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
 
 import httpx
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 ISS_TOKEN = "iss_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
