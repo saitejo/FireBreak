@@ -22,7 +22,7 @@ def test_timeout_does_not_charge_and_next_call_succeeds(tmp_path):
         with pytest.raises(sqlite3.OperationalError, match="local writer wait expired"):
             ledger.reserve(*args, effect="write")
         assert ledger.run_state("ws", "r")["used"]["write"] == 0
-    with patch.object(ledger, "_connection", side_effect=sqlite3.OperationalError("temporary")):
+    with patch.object(ledger, "_get_writer", side_effect=sqlite3.OperationalError("temporary")):
         with pytest.raises(sqlite3.OperationalError, match="temporary"):
             ledger.reserve(*args, effect="write")
     assert not ledger._writer.locked()

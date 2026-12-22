@@ -191,3 +191,18 @@ Burst p95 ratios were 9.28× and 9.82×. The sequential median grew 2.37% at two
 ## A22 premeasurement contract · reuse one serialized writer
 
 Pair A21 with a lazily opened, process-owned writer connection protected by the same lock, retaining synchronous FULL and explicit BEGIN IMMEDIATE. Keep independent read snapshots and the database as the cross-instance authority. Use the same three seeds, repetitions, sizes, concurrency and estimator as A21. Require at least 10% lower sequential median at both sizes, no regression in the median of burst p95 at either size, and lower sequential median than the recorded A20 values at both sizes. Reject on any failed safety invariant, leaked transaction, file replacement silently accepted, cross-process connection reuse, or failure to close on gateway shutdown. Report every measured dimension including reopen. Do not relax durability or batch requests to meet the threshold.
+
+**A22 versus A21 (61401e6).** [Matched writer reuse experiment](docs/writer-reuse.json) with the same protocol as A21. Milliseconds, each value the median across nine repetition statistics. A21 was remeasured alongside the candidate, so values differ from the earlier A20 comparison.
+
+| Children | Version | Sequential median / p95 | Burst median / p95 | Reopen median |
+| --- | --- | --- | --- | --- |
+| 2 | A21 | 0.871 / 1.061 | 6.236 / 11.404 | 1.393 |
+| 2 | A22 | 0.546 / 0.713 | 3.667 / 6.899 | 1.521 |
+| 128 | A21 | 1.088 / 1.288 | 7.345 / 12.998 | 2.749 |
+| 128 | A22 | 0.714 / 0.942 | 5.508 / 9.380 | 2.898 |
+
+Accept. Sequential medians fell 37.36% and 34.40%. Both are below the corresponding A20 values. Burst p95 improved 1.65× and 1.39×. Reopen medians rose 0.128 and 0.149 ms. No latency multiplier applies to remote execution. [Lifecycle checks](backend/tests/test_writer_lifecycle.py) cover reuse, simulated process ID change, file replacement, rollback and closure. All 344 tests passed. A fresh 6,000-step family run retained the reference outcomes and the archived A19 worker remained fenced. No schema change. Stop the gateway before moving a ledger, changing binaries or creating process workers. The open connection holds resources until shutdown. Filesystem checks are guards against mistakes, with no protection against concurrent administrative tampering.
+
+## A23 premeasurement contract · reduce restart work without skipping validation
+
+Compare against A22. Audit initialization currently recreates unchanged triggers, scans the operation log separately for intent checks and recomputes local budget sums already independently verified against totals. Retain exact consistency checks in the same transaction. Measure reopening at 100 and 100,000 completed operations, 25 subsequent reservations, seeds 42–46, alternating version order. Require lower median reopen at both sizes and at least 20% lower at 100,000. Require no more than 10% regression in the median of reservation medians at either size. Reject on any corruption accepted that A22 rejects, broken migration, missed writer fencing, or a stale trigger left unrepaired. Re-run the same linked workload at 2 and 128 children to disclose latency changes outside the primary workload.

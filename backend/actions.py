@@ -1,10 +1,12 @@
 """Transactional, workspace-scoped authorization for bounded tool actions."""
 from contextlib import contextmanager
+import os
 import re
 import secrets
 import sqlite3
 import threading
 import time
+import weakref
 
 from backend.ledger import Denied
 
@@ -204,11 +206,21 @@ def _install_intents(db):
         raise sqlite3.DatabaseError("inconsistent action intent")
 
 
+def _close_owned(pid, db):
+    if os.getpid() == pid:
+        db.close()
+
+
 class ActionLedger:
     def __init__(self, path, *, require_budget=False, require_intent=False):
         self.require_budget = require_budget
         self.path = path
+        self._pid = os.getpid()
+        self._identity = None
+        self._closed = False
         self._writer = threading.Lock()
+        self._writer_db = None
+        self._finalizer = None
         with self._connection() as db:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
@@ -268,15 +280,62 @@ class ActionLedger:
                 db.rollback()
                 raise
 
+        self._identity = self._file_identity()
+
+    def _file_identity(self):
+        try:
+            stat = os.stat(self.path)
+        except OSError as exc:
+            raise sqlite3.OperationalError("action ledger file unavailable") from exc
+        return stat.st_dev, stat.st_ino
+
+    def _check_owner(self):
+        if self._pid != os.getpid():
+            raise sqlite3.OperationalError("action ledger belongs to another process")
+        if self._closed:
+            raise sqlite3.OperationalError("action ledger closed")
+        if self._identity is not None and self._identity != self._file_identity():
+            raise sqlite3.OperationalError("action ledger file replaced")
+
+    def _discard_writer(self):
+        if self._finalizer is not None:
+            close = self._finalizer
+            self._writer_db = self._finalizer = None
+            close()
+
+    def close(self):
+        if self._pid != os.getpid():
+            raise sqlite3.OperationalError("action ledger belongs to another process")
+        with self._writer:
+            self._closed = True
+            self._discard_writer()
+
     @contextmanager
     def _connection(self, timeout=WRITER_WAIT_SECONDS):
+        # Snapshots never share a connection or transaction with the writer.
+        self._check_owner()
         db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
+            self._check_owner()
             db.execute("PRAGMA synchronous=FULL")
             yield db
         finally:
             db.close()
+
+    def _get_writer(self, timeout):
+        self._check_owner()
+        if self._writer_db is None:
+            db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None, check_same_thread=False)
+            self._writer_db = db
+            self._finalizer = weakref.finalize(self, _close_owned, self._pid, db)
+            self._check_owner()
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA synchronous=FULL")
+        else:
+            db = self._writer_db
+            db.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+        return db
 
     @staticmethod
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None):
@@ -289,13 +348,27 @@ class ActionLedger:
     def _write_connection(self):
         # Serialize local contenders before opening SQLite. Other instances and processes
         # still coordinate through BEGIN IMMEDIATE. No handler call holds this lock.
+        # Never try to acquire a lock inherited from another process.
+        if self._pid != os.getpid():
+            raise sqlite3.OperationalError("action ledger belongs to another process")
         deadline = time.monotonic() + WRITER_WAIT_SECONDS
         if not self._writer.acquire(timeout=WRITER_WAIT_SECONDS):
             raise sqlite3.OperationalError("local writer wait expired")
         try:
             remaining = max(0.0, deadline - time.monotonic())
-            with self._connection(timeout=remaining) as db:
-                yield db
+            db = self._get_writer(remaining)
+            yield db
+            if db.in_transaction:
+                raise sqlite3.OperationalError("unfinished action transaction")
+        except Denied:
+            # Normal denials commit the audit event before re-raising.
+            if self._writer_db is not None and self._writer_db.in_transaction:
+                self._discard_writer()
+            raise
+        except BaseException:
+            # Closing rolls back any uncommitted work, including failed COMMIT or audit writes.
+            self._discard_writer()
+            raise
         finally:
             self._writer.release()
 

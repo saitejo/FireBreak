@@ -170,14 +170,18 @@ def create_app(env=None, *, transport=None):
             if tools:
                 app.state.actions = ActionLedger(str(root / "actions.db"), require_budget=required == "yes",
                                                  require_intent=intent_required == "yes")
-            if key:
-                app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
-                app.state.stripe = StripeRefunds(key, transport=transport)
             try:
-                yield
-            finally:
                 if key:
-                    app.state.stripe.close()
+                    app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)
+                    app.state.stripe = StripeRefunds(key, transport=transport)
+                try:
+                    yield
+                finally:
+                    if key:
+                        app.state.stripe.close()
+            finally:
+                if tools:
+                    app.state.actions.close()
 
     app = FastAPI(title="Firebreak", version="5.0.0", lifespan=lifespan, docs_url=None,
                   redoc_url=None, openapi_url="/openapi.json" if mode == "gateway" else None)
