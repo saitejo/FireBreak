@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -231,6 +231,22 @@ def create_app(env=None, *, transport=None):
     def health():
         return {"status": "ok", "mode": mode}
 
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz():
+        if mode == "gateway" and tools:
+            try:
+                with closing(sqlite3.connect(Path(app.state.actions.path).resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    db.execute("BEGIN")
+                    db.execute("SELECT 1 FROM action_grants LIMIT 1")
+                    db.rollback()
+            except sqlite3.Error as exc:
+                raise HTTPException(503, "not_ready") from exc
+        return {"status": "ready"}
+
     @app.get("/ready")
     def ready():
         if mode == "site":
@@ -320,6 +336,28 @@ def create_app(env=None, *, transport=None):
                            "burst_cents": burst_limit, "unresolved_limit_cents": unresolved_limit,
                            "live": app.state.stripe.live})
         return result
+
+    @app.get("/metrics", dependencies=[Depends(reviewer)])
+    def metrics():
+        lines = []
+        if tools:
+            snap = app.state.actions.metrics_snapshot(workspace)
+            lines.append("# TYPE firebreak_reservations_total counter")
+            lines.append(f'firebreak_reservations_total{{workspace="{workspace}"}} {snap["reservations_total"]}')
+            lines.append("# TYPE firebreak_denials_total counter")
+            for reason, count in snap["denials"]:
+                safe_reason = str(reason).replace('"', '\\"')
+                lines.append(f'firebreak_denials_total{{workspace="{workspace}",reason="{safe_reason}"}} {count}')
+            lines.append("# TYPE firebreak_policy_epoch gauge")
+            lines.append(f'firebreak_policy_epoch{{workspace="{workspace}"}} {snap["policy_epoch"]}')
+            lines.append("# TYPE firebreak_risk_wealth gauge")
+            lines.append("# TYPE firebreak_risk_fatigue gauge")
+            lines.append("# TYPE firebreak_bits_used counter")
+            for rid, wealth, fatigue, bits_used in snap["risk_rows"]:
+                lines.append(f'firebreak_risk_wealth{{workspace="{workspace}",run_id="{rid}"}} {wealth:.6f}')
+                lines.append(f'firebreak_risk_fatigue{{workspace="{workspace}",run_id="{rid}"}} {fatigue:.6f}')
+                lines.append(f'firebreak_bits_used{{workspace="{workspace}",run_id="{rid}"}} {bits_used:.6f}')
+        return PlainTextResponse("\n".join(lines) + ("\n" if lines else ""), media_type="text/plain; version=0.0.4")
 
     if tools:
         @app.post("/v1/policy/rules", dependencies=[Depends(reviewer)])

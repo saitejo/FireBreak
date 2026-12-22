@@ -1,0 +1,43 @@
+name: Firebreak CI Verify
+
+on:
+  push:
+    branches: [work_best, main]
+  pull_request:
+    branches: [work_best, main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r requirements.txt pytest pytest-asyncio httpx numpy
+
+      - name: Run full pytest suite
+        run: .venv/bin/pytest -q
+
+      - name: Run formal verifier (T0-T10)
+        run: .venv/bin/python experiments/seal_formal_verify.py
+
+      - name: Run production preflight doctor (dev profile sanity)
+        run: .venv/bin/python -m backend.preflight --json --env dev
+
+      - name: Lint and build Operator Console frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build

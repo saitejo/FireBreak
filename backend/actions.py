@@ -1499,6 +1499,39 @@ class ActionLedger:
             finally:
                 db.rollback()
 
+    def metrics_snapshot(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                reservations = db.execute(
+                    "SELECT count(*) FROM action_operations WHERE workspace=?", (workspace,)
+                ).fetchone()[0]
+                denials = [
+                    (r[0] or "unknown", r[1])
+                    for r in db.execute(
+                        "SELECT reason, count(*) FROM action_events WHERE workspace=? AND event LIKE '%_denied' GROUP BY reason",
+                        (workspace,),
+                    )
+                ]
+                epoch = self._current_epoch(db, workspace)
+                risk_rows = [
+                    (r[0], r[1], r[2], r[3])
+                    for r in db.execute(
+                        "SELECT run_id, wealth, fatigue, bits_used FROM action_risk_state WHERE workspace=?",
+                        (workspace,),
+                    )
+                ]
+                return {
+                    "workspace": workspace,
+                    "reservations_total": reservations,
+                    "denials": denials,
+                    "policy_epoch": epoch,
+                    "risk_rows": risk_rows,
+                }
+            finally:
+                db.rollback()
+
     @staticmethod
     def _reset_proofread_workspace(db, workspace):
         db.execute(

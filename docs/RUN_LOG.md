@@ -24,11 +24,17 @@
 ## Wave 7 (`A30`) — Committed (`4819699`)
 - Signing-key rotation (`FB_POLICY_SIGNING_KEYS` / `policy_rules.key_id`), SOC2 export (`GET /v1/audit/export`), HMAC-signed audit checkpointing (`action_audit_checkpoints`), `a30_fence` (`12/12`), **128-child reopen `9.117 → 3.406 ms` (`−62.6%`, `2.68×` faster)**, 100k res p95 `0.901 → 0.835 ms`, **200-write real-TCP soak** (`docs/prod-soak-writes.json`: `200/200` OK, `200` exact handler POSTs, `351.90 req/s`, `p50=54.333 ms`, `p95=69.595 ms`, `p99=74.106 ms`, `audit_entries: 601`), all 4 vector SVGs (`fig1`–`fig4`).
 
-## Wave 8 (`A31`) — Completed & Verified
-- `backend/actions.py`, `backend/gateway.py`: opt-in exclusive non-blocking POSIX `flock` single-writer lease (`FB_EXCLUSIVE_LOCK=yes`, fails closed with `ledger_already_locked`, idempotent `close()`).
-- `backend/tests/test_a31_lease.py`: 3/3 passed (blocks second locked instance, releases on close, idempotent close).
-- `backend/tests/test_production_e2e.py`: **`10 passed in 11.16s`** (added graceful `SIGTERM` drain, real handler HTTP `500` & malformed-JSON hold with 0 auto-retries, and two-`uvicorn` `FB_EXCLUSIVE_LOCK=yes` conflict check).
-- Full Wave 8 suite: **`505 passed in 37.31s` (0 warnings)**!
+## Wave 8 (`A31`) — Committed (`a15a6d0`)
+- Opt-in exclusive POSIX `flock` single-writer lease (`FB_EXCLUSIVE_LOCK=yes`), `test_a31_lease.py` (3/3), `test_production_e2e.py` (**10/10** including graceful `SIGTERM` drain, handler HTTP `500`/malformed hold, two-`uvicorn` `flock` conflict). Full suite: **`505 passed in 37.31s`**.
+
+## Wave 9 (`A32`) — Completed & Verified
+- `backend/actions.py`, `backend/gateway.py`: `GET /healthz`, `GET /readyz` (SQLite read-tx check), operator-authenticated Prometheus `GET /metrics` (`text/plain; version=0.0.4`, zero external deps).
+- `backend/tests/test_a32_prod_ops.py`: probes, `/metrics` auth & counters, and exhaustive **Multi-Tenant Workspace Isolation** (identical `run_id`, `grant_id`, `rule_id`, `intent_id`).
+- `deploy/docker-compose.prod.yml`: hardened self-hosted deployment (`read_only`, `cap_drop: ALL`, `no-new-privileges`, `FB_EXCLUSIVE_LOCK=yes`, named WAL volume, healthchecks).
+- `deploy/ci-verify.yml`: GitHub Actions CI (`pytest`, `seal_formal_verify`, `preflight`, `frontend` lint/build).
+- `docs/HA_POSTGRES_RFC.md`: multi-host PostgreSQL `FOR UPDATE` / `SERIALIZABLE` HA migration RFC.
+- `scripts/reproduce_all.sh` (executable) + `paper/README.md`: one-command Artifact Evaluation guide.
+- Full Wave 9 suite: **`507 passed in 35.86s` (0 warnings)**!
 
 ## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)

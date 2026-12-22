@@ -1,0 +1,48 @@
+# Hardened single-node production deployment for Firebreak Gateway (A31/A32+).
+# Root Dockerfile / railway.json remain untouched.
+#
+# Usage:
+#   cp .env.example .env  # fill strong distinct >=32-char secrets & FB_TOOLS JSON
+#   docker compose -f deploy/docker-compose.prod.yml up -d
+#
+# Note: The Operator Console (frontend/) should be served separately as a static
+# asset bundle behind your corporate SSO/VPN reverse proxy (never co-located with
+# untrusted agent traffic or configured with gateway credentials).
+
+services:
+  firebreak-gateway:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: firebreak-gateway:prod
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file:
+      - ../.env
+    environment:
+      FB_MODE: gateway
+      DATA_DIR: /data
+      FB_EXCLUSIVE_LOCK: "yes"
+      FB_REQUIRE_RUN_BUDGET: "yes"
+      FB_REQUIRE_ACTION_INTENT: "yes"
+    volumes:
+      - firebreak_wal_data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 15s
+
+volumes:
+  firebreak_wal_data:
+    driver: local
