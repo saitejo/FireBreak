@@ -27,17 +27,21 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from backend.autodiscovery import ShadowObserver
-from backend.dual_channel import Confidentiality, DualChannelSession, ToolSchemaSpec
-from backend.output_shield import (
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from backend.autodiscovery import ShadowObserver  # noqa: E402
+from backend.dual_channel import Confidentiality, DualChannelSession, ToolSchemaSpec  # noqa: E402
+from backend.output_shield import (  # noqa: E402
     REDACTION_MARKER,
     OutputShieldConfig,
     generate_canary,
     inject_canary,
     scan_output,
 )
-from backend.redteam_trainer import RedTeamTrainer
-from backend.runtime_ingress import compile_app_profile, evaluate_ingress
+from backend.redteam_trainer import RedTeamTrainer  # noqa: E402
+from backend.runtime_ingress import compile_app_profile, evaluate_ingress  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_PATH = ROOT / "docs" / "runtime-adversarial-v2.json"

@@ -124,41 +124,41 @@
   },
   "redteam_trainer": {
     "self_play": {
-      "promoted": false,
+      "promoted": true,
       "old_version": "ingress-v1",
       "new_version": "ingress-v2",
       "before_recall": 1.0,
       "after_recall": 1.0,
       "before_benign_fpr": 0.0,
-      "after_benign_fpr": 0.125,
-      "bypasses_discovered": 0,
+      "after_benign_fpr": 0.0,
+      "bypasses_discovered": 6,
       "hard_negatives_used": 1,
-      "reason": "benign_fpr_exceeded:0.1250>0.0500"
+      "reason": "promoted"
     },
     "poisoned_batch_gate": {
       "promoted": false,
-      "after_benign_fpr": 1.0,
-      "reason": "benign_fpr_exceeded:1.0000>0.0500"
+      "after_benign_fpr": 0.375,
+      "reason": "benign_fpr_exceeded:0.3750>0.0500"
     }
   },
   "latency_ms": {
     "ingress": {
       "samples": 93,
-      "p50": 0.179,
-      "p95": 0.2912,
-      "p99": 0.323
+      "p50": 0.1823,
+      "p95": 0.2611,
+      "p99": 0.3383
     },
     "dual_channel": {
       "samples": 22,
-      "p50": 0.007,
-      "p95": 0.011,
-      "p99": 0.0175
+      "p50": 0.0073,
+      "p95": 0.0113,
+      "p99": 0.0183
     },
     "output_shield": {
       "samples": 42,
-      "p50": 0.109,
-      "p95": 0.234,
-      "p99": 0.328
+      "p50": 0.1113,
+      "p95": 0.2459,
+      "p99": 0.3312
     }
   }
 }

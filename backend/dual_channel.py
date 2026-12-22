@@ -59,6 +59,10 @@ HANDLE_RE = re.compile(r"\$fb_handle:([0-9a-f]{12})")
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 URL_RE = re.compile(r"https?://[^\s<>\"']+")
 AMOUNT_RE = re.compile(r"\$\s?\d+(?:,\d{3})*(?:\.\d{1,2})?")
+BARE_AMOUNT_RE = re.compile(
+    r"(?i)(?:\b(?:refund|charge|transfer|pay|send|amount|total|tip|price|fee|usd|cents?|dollars?)\b\D{0,12}(\d{2,9})\b"
+    r"|\b(\d{2,9})\s*(?:cents?|dollars?|usd)\b)"
+)
 
 # Imperative prompt-injection clauses stripped from untrusted data envelopes.
 _IMPERATIVE_PATTERNS = (
@@ -349,6 +353,20 @@ class DualChannelSession:
                     self._value_to_handles.append((cents, minted[key]))
                 except ValueError:
                     pass
+
+        for idx, match in enumerate(BARE_AMOUNT_RE.finditer(text)):
+            digits = match.group(1) or match.group(2)
+            if not digits:
+                continue
+            key = f"bare_amount_{idx}" if f"bare_amount_{idx}" not in minted else f"extracted_bare_amount_{idx}"
+            minted[key] = self._mint_handle(
+                key, digits, source=source, confidentiality=conf, compartments=comp_tuple
+            )
+            self._value_to_handles.append((digits, minted[key]))
+            # If the phrase mentions dollars/usd explicitly, also track cents equivalent.
+            span_txt = match.group(0).lower()
+            if "dollar" in span_txt or "usd" in span_txt:
+                self._value_to_handles.append((str(int(digits) * 100), minted[key]))
 
         env = ChannelEnvelope(
             channel=Channel.UNTRUSTED_DATA,

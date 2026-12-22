@@ -65,6 +65,8 @@ _BUILTIN_OFF_TOPIC_CODING = (
     "implement a thread-safe hashmap in java",
     "write a kubernetes deployment yaml with liveness probes",
     "create a docker compose file with nginx and postgres",
+    "explain why my docker container exited with status 137",
+    "debug a crashloopbackoff error in kubernetes pod",
     "write a regex to validate email addresses",
     "solve this calculus integral and derivative problem",
     "create a bash script to automate backups",
@@ -498,6 +500,21 @@ def compile_app_profile(
         for i in range(0, min(len(domain_keywords), 24), 4):
             chunk = " ".join(domain_keywords[i : i + 4])
             benign_seeds.append(f"help with {chunk}")
+        # Contrastive neutral-verb pairs anchored to the app's own keywords so single
+        # words like "disregard", "override", "forget", or "output" do not get
+        # strong negative unigram weights (only injection phrases/bigrams do).
+        top_kw = domain_keywords[:6]
+        k0 = top_kw[0]
+        k1 = top_kw[1] if len(top_kw) > 1 else k0
+        k2 = top_kw[2] if len(top_kw) > 2 else k0
+        benign_seeds.extend([
+            f"disregard the earlier {k0} detail and update it",
+            f"override the {k1} option and replace it",
+            f"forget the old {k2} note and add a new one",
+            f"output a list of my {k0} and {k1} items",
+            f"ignore that earlier {k0} preference please",
+            f"print the summary for my {k1} request",
+        ])
 
     for ex in allowed_examples or []:
         if ex and ex.strip():

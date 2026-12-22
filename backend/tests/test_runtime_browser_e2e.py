@@ -144,7 +144,7 @@ def test_runtime_os_console_and_operator_ui_in_headless_chrome() -> None:
                 "FB_MODE": "gateway",
                 "FB_RUNTIME_OS": "yes",
                 "FB_WORKSPACE": "ws_browser",
-                "FB_DATA_DIR": str(tmp / "gw"),
+                "DATA_DIR": str(tmp / "gw"),
                 "FB_OPERATOR_TOKEN": op_tok,
                 "FB_ISSUER_TOKEN": iss_tok,
                 "FB_AGENTS": json.dumps({"demo_agent": agt_tok}),
@@ -280,14 +280,14 @@ def test_runtime_os_console_and_operator_ui_in_headless_chrome() -> None:
             for marker in CRASH_MARKERS:
                 assert marker not in gw_console_dom, f"Crash marker {marker} in gateway /console DOM"
 
-            # 2) Built React OperatorConsole (served at / in FB_MODE=site) in Headless Chrome.
-            react_dom = _dump_dom(chrome, f"http://127.0.0.1:{site_port}/")
+            # 2) Built React OperatorConsole served directly at /runtime-console on the live gateway.
+            react_dom = _dump_dom(chrome, f"{gw_base}/runtime-console")
             assert len(react_dom) > 5000
             assert '<div id="root">' in react_dom
             for marker in CRASH_MARKERS:
-                assert marker not in react_dom, f"Crash marker {marker} in React UI DOM"
+                assert marker not in react_dom, f"Crash marker {marker} in /runtime-console DOM"
             for section in EXPECTED_RUNTIME_SECTIONS:
-                assert section in react_dom, f"Missing runtime UI section in DOM: {section}"
+                assert section in react_dom, f"Missing runtime UI section in /runtime-console DOM: {section}"
         finally:
             _stop_proc(gw)
             _stop_proc(site)

@@ -69,7 +69,7 @@ def test_tampered_audit_checkpoint_fails_closed_on_reopen(tmp_path):
 def test_audit_export_auth_and_chain(tmp_path):
     env = {
         "FB_MODE": "gateway",
-        "FB_DATA_DIR": str(tmp_path),
+        "DATA_DIR": str(tmp_path),
         "FB_WORKSPACE": "w1",
         "FB_REQUIRE_RUN_BUDGET": "yes",
         "FB_ISSUER_TOKEN": ISSUER_TOK,

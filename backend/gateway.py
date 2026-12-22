@@ -320,6 +320,14 @@ def create_app(env=None, *, transport=None, llm_transport=None, external_scorer=
     def home():
         return FileResponse(STATIC / "index.html")
 
+    if runtime_os and (WEB / "index.html").is_file():
+        if (WEB / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+        @app.get("/runtime-console")
+        def runtime_console():
+            return FileResponse(WEB / "index.html")
+
     def trusted(request: Request):
         _authorize(request, {"issuer": issuer})
 
