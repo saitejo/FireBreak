@@ -31,10 +31,16 @@
 - `GET /healthz`, `GET /readyz`, operator-auth Prometheus `GET /metrics`, `test_a32_prod_ops.py` (probes + exhaustive multi-tenant workspace isolation), `deploy/docker-compose.prod.yml`, `deploy/ci-verify.yml`, `docs/HA_POSTGRES_RFC.md`, `scripts/reproduce_all.sh`, `paper/README.md`. Full suite: **`507 passed in 35.86s`**.
 - Paper commit (`af22d5c`): synced `paper/SEAL_paper.tex` through A32 and generated embedded-SVG `paper/SEAL_paper.pdf` (1.0 MB) via `paper/build_pdf.py`.
 
-## Wave 10 (`A33–A34`) — Pluggable Storage Contract, Factory & Limitations Matrix
+## Wave 10 (`A33–A34`) — Committed (`187c7d0`, `f2333ae`)
 - `backend/storage.py`: runtime-checkable `LedgerBackend` protocol (26 exact public methods), deterministic `workspace_advisory_lock_id` (`pg_advisory_xact_lock` signed int64), canonical `POSTGRES_SCHEMA_SQL` matching `docs/HA_POSTGRES_RFC.md`, executable `assert_storage_conformance(...)`, and fail-closed `open_ledger(...)` factory (`FB_STORAGE_BACKEND=sqlite|postgres`).
 - `docs/LIMITATIONS_MATRIX.md`: honest 3-tier classification (closed in code `A0–A34`, external infra/pilot/pentest, mathematically irreducible FLP/trust boundaries).
-- `backend/tests/test_a33_storage_contract.py` (3/3) + `backend/tests/test_a34_backend_factory.py` (4/4): **`7 passed`**, total suite **`514` tests**.
+- `backend/tests/test_a33_storage_contract.py` (3/3) + `backend/tests/test_a34_backend_factory.py` (4/4).
+
+## Wave 11 (`A35–A36`) — Merkle Inclusion Proof API & Group-Commit WAL Bench
+- **A35 (`feb3b19`):** `backend/merkle.py` RFC 6962 domain-separated SHA-256 Merkle tree (`0x00` leaf / `0x01` internal node); `N=16,384`: full scan `16.0562 ms` vs 14-step proof **`0.0086 ms` (`1,861.1×` faster)**; `test_a35_merkle.py` (8/8).
+- **A36:** Wired `GET /v1/audit/merkle-root` & `GET /v1/audit/proof/{seq}` into `backend/actions.py`, `backend/gateway.py`, and `sdk/actions.py` (`test_a36_merkle_api.py` 2/2).
+- **Group-commit WAL benchmark (`docs/group-commit-bench.json`, `synchronous=FULL`, 1,000 exact rows):** `bs=1` `12,269.5 ops/s` → `bs=8` `52,456.84` (**`4.28×`**) → `bs=32` `171,999.87` (**`14.02×`**) → `bs=64` **`252,714.02 ops/s` (`20.60×`, `p99=0.2812 ms`)**.
+- Total suite: **`524` tests, `0` warnings**.
 
 ## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)

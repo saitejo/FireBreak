@@ -414,6 +414,19 @@ def create_app(env=None, *, transport=None):
         def export_audit():
             return app.state.actions.export_audit(workspace)
 
+        @app.get("/v1/audit/merkle-root", dependencies=[Depends(reviewer)])
+        def audit_merkle_root():
+            return app.state.actions.audit_merkle_root(workspace)
+
+        @app.get("/v1/audit/proof/{seq}", dependencies=[Depends(reviewer)])
+        def audit_inclusion_proof(seq: int):
+            try:
+                return app.state.actions.audit_inclusion_proof(workspace, seq)
+            except Denied as exc:
+                if exc.reason == "audit_entry_not_found":
+                    raise HTTPException(404, exc.reason) from None
+                raise
+
         @app.post("/v1/action-grants/{grant_id}/proofread-step", dependencies=[Depends(reviewer)])
         def proofread_step(grant_id: Identifier, body: ProofreadStep):
             return app.state.actions.proofread_step(workspace, grant_id, reviewer=body.reviewer)

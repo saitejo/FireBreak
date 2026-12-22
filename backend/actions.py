@@ -14,6 +14,7 @@ import time
 import weakref
 
 from backend.ledger import Denied
+from backend.merkle import build_inclusion_proof, build_merkle_root
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _COMPARTMENT = re.compile(r"[a-z0-9_-]{1,32}\Z")
@@ -1528,6 +1529,56 @@ class ActionLedger:
                     "denials": denials,
                     "policy_epoch": epoch,
                     "risk_rows": risk_rows,
+                }
+            finally:
+                db.rollback()
+
+    def audit_merkle_root(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                hashes = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT entry_hash FROM action_events WHERE workspace=? ORDER BY seq ASC",
+                        (workspace,),
+                    )
+                    if r[0] is not None
+                ]
+                return {
+                    "workspace": workspace,
+                    "count": len(hashes),
+                    "root": build_merkle_root(hashes),
+                }
+            finally:
+                db.rollback()
+
+    def audit_inclusion_proof(self, workspace, seq):
+        _id(workspace)
+        if type(seq) is not int or seq < 1:
+            raise Denied("audit_entry_not_found")
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                rows = [
+                    (r[0], r[1])
+                    for r in db.execute(
+                        "SELECT seq, entry_hash FROM action_events WHERE workspace=? ORDER BY seq ASC",
+                        (workspace,),
+                    )
+                    if r[1] is not None
+                ]
+                seqs = [r[0] for r in rows]
+                if seq not in seqs:
+                    raise Denied("audit_entry_not_found")
+                idx = seqs.index(seq)
+                hashes = [r[1] for r in rows]
+                proof = build_inclusion_proof(hashes, idx)
+                return {
+                    "workspace": workspace,
+                    "seq": seq,
+                    **proof,
                 }
             finally:
                 db.rollback()

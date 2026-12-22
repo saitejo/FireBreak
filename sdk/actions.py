@@ -279,6 +279,26 @@ class PolicyOperatorClient(_Client):
             raise GatewayError(f"Gateway returned HTTP {response.status_code}")
         return response.json()
 
+    def audit_merkle_root(self):
+        try:
+            response = self._http.get("/v1/audit/merkle-root")
+        except Exception:
+            raise GatewayError("Gateway request failed") from None
+        if not 200 <= response.status_code < 300:
+            raise GatewayError(f"Gateway returned HTTP {response.status_code}")
+        return response.json()
+
+    def audit_proof(self, seq):
+        if type(seq) is not int or seq <= 0:
+            raise ValueError("Invalid audit sequence number")
+        try:
+            response = self._http.get(f"/v1/audit/proof/{seq}")
+        except Exception:
+            raise GatewayError("Gateway request failed") from None
+        if not 200 <= response.status_code < 300:
+            raise GatewayError(f"Gateway returned HTTP {response.status_code}")
+        return response.json()
+
     def proofread_step(self, grant_id, *, reviewer):
         return self._post(
             f"/v1/action-grants/{_identifier(grant_id)}/proofread-step",
