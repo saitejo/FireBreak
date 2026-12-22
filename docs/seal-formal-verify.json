@@ -1,0 +1,67 @@
+{
+  "all_passed": true,
+  "total_counterexamples": 0,
+  "theorems": [
+    {
+      "theorem": "T0_agent_execution_trilemma",
+      "witness_histories_checked": 2,
+      "indistinguishable_at_timeout": true,
+      "stateless_retry_violates_safety": true,
+      "stateless_abort_violates_liveness": true,
+      "seal_holds_unknown_for_oracle": true,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T1_hierarchical_vector_conservation",
+      "reachable_states": 27,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T2_compartment_noninterference",
+      "total_states_checked": 680,
+      "counterexamples": 0,
+      "per_k": [
+        {
+          "K": 1,
+          "states_checked": 8,
+          "counterexamples": 0
+        },
+        {
+          "K": 2,
+          "states_checked": 32,
+          "counterexamples": 0
+        },
+        {
+          "K": 3,
+          "states_checked": 96,
+          "counterexamples": 0
+        },
+        {
+          "K": 4,
+          "states_checked": 256,
+          "counterexamples": 0
+        },
+        {
+          "K": 8,
+          "states_checked": 288,
+          "counterexamples": 0
+        }
+      ]
+    },
+    {
+      "theorem": "T3_crash_lost_receipt_at_most_once",
+      "reachable_states": 4,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T4_policy_epoch_and_lineage_closure",
+      "states_checked": 64,
+      "counterexamples": 0
+    },
+    {
+      "theorem": "T5_mcp_schema_rug_pull_invariance",
+      "states_checked": 27,
+      "counterexamples": 0
+    }
+  ]
+}

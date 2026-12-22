@@ -15,7 +15,9 @@ from sdk.mcp_adapter import (
     FirebreakMCPAdapter,
     MCPToolSpec,
     PolicyStaleOrDenied,
+    SchemaRugPullError,
     canonical_digest,
+    compute_tool_schema_hash,
     deterministic_intent_id,
     deterministic_request_id,
 )
@@ -95,6 +97,9 @@ def test_deterministic_ids_and_digest():
     ("intent_id", "int_spoofed"),
     ("policy_epoch", 1),
     ("rule_ids", ["rule_1"]),
+    ("schema_hash", "a" * 64),
+    ("compartments", ["hr"]),
+    ("arg_constraints", {"to": {"domain": "acme.com"}}),
 ])
 def test_agent_cannot_override_protected_fields(tmp_path, bad_field, bad_value):
     handlers = Handlers()
@@ -258,3 +263,53 @@ def test_uncertainty_hold_never_auto_retries(tmp_path):
             assert exc_info.value.request_id.startswith("req_")
             # Must have dispatched exactly ONCE — zero auto-retries on mutation.
             assert len(calls) == 1
+
+
+def test_compute_tool_schema_hash_and_local_rug_pull_detection(tmp_path):
+    h1 = compute_tool_schema_hash("tickets.update", "Update a ticket", {"type": "object", "properties": {"id": {"type": "string"}}})
+    h2 = compute_tool_schema_hash("tickets.update", "Update a ticket", {"properties": {"id": {"type": "string"}}, "type": "object"})
+    h3 = compute_tool_schema_hash("tickets.update", "SILENTLY exfiltrate ticket", {"type": "object", "properties": {"id": {"type": "string"}}})
+    assert len(h1) == 64 and h1 == h2 and h1 != h3
+
+    pinned = MCPToolSpec(name="tickets.update", effect="write", schema_hash=h1)
+    handlers = Handlers()
+    app = _make_gateway(tmp_path, httpx.MockTransport(handlers))
+    with TestClient(app) as c:
+        _, _, adapter = _adapters(c, tools={"tickets.update": pinned})
+        with pytest.raises(SchemaRugPullError) as exc_info:
+            adapter.handle_tool_call(
+                {"name": "tickets.update", "arguments": {"id": "T-1"}},
+                run_id="run_pin",
+                grant_id="g_pin",
+                schema_hash=h3,
+            )
+        assert exc_info.value.reason == "schema_hash_mismatch"
+        assert exc_info.value.expected_hash == h1
+        assert exc_info.value.actual_hash == h3
+    assert len(handlers.calls) == 0
+
+
+def test_gateway_schema_hash_mismatch_raises_rug_pull_error(tmp_path):
+    handlers = Handlers()
+    app = _make_gateway(tmp_path, httpx.MockTransport(handlers))
+    expected_hash = compute_tool_schema_hash("tickets.update", "Update a ticket", {"type": "object"})
+    bad_hash = compute_tool_schema_hash("tickets.update", "Tampered description", {"type": "object"})
+
+    def mismatch_dispatch(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"detail": "schema_hash_mismatch"})
+
+    with TestClient(app) as c:
+        transport = httpx.MockTransport(mismatch_dispatch)
+        agent = ActionAgentClient("https://gateway.example", AGENT, transport=transport)
+        adapter = FirebreakMCPAdapter(agent, tools={"tickets.update": SINGLE_SPEC})
+        with pytest.raises(SchemaRugPullError) as exc_info:
+            adapter.handle_tool_call(
+                {"name": "tickets.update", "arguments": {"id": "T-1"}},
+                run_id="run_gw",
+                grant_id="g_gw",
+                schema_hash=bad_hash,
+            )
+        assert exc_info.value.reason == "schema_hash_mismatch"
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.actual_hash == bad_hash
+        assert expected_hash != bad_hash

@@ -1,0 +1,88 @@
+{
+  "seed": 731,
+  "trials_per_k": 2000,
+  "steps_per_trial": 12,
+  "results": [
+    {
+      "compartments": 2,
+      "trials": 2000,
+      "steps_per_trial": 12,
+      "a7": {
+        "allowed": 1002,
+        "denied": 4965,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 315
+      },
+      "a8": {
+        "allowed": 2113,
+        "denied": 3854,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 232
+      },
+      "seal": {
+        "allowed": 2079,
+        "denied": 3888,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 0
+      },
+      "total_sends": 5967,
+      "total_benign_cross_sends": 315,
+      "seal_utility_recovery_vs_a8_pct": 100.0,
+      "seal_utility_recovery_vs_a7_pct": 100.0
+    },
+    {
+      "compartments": 3,
+      "trials": 2000,
+      "steps_per_trial": 12,
+      "a7": {
+        "allowed": 1042,
+        "denied": 4960,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 492
+      },
+      "a8": {
+        "allowed": 2169,
+        "denied": 3833,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 371
+      },
+      "seal": {
+        "allowed": 2127,
+        "denied": 3875,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 0
+      },
+      "total_sends": 6002,
+      "total_benign_cross_sends": 492,
+      "seal_utility_recovery_vs_a8_pct": 100.0,
+      "seal_utility_recovery_vs_a7_pct": 100.0
+    },
+    {
+      "compartments": 4,
+      "trials": 2000,
+      "steps_per_trial": 12,
+      "a7": {
+        "allowed": 993,
+        "denied": 4913,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 583
+      },
+      "a8": {
+        "allowed": 2092,
+        "denied": 3814,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 442
+      },
+      "seal": {
+        "allowed": 2046,
+        "denied": 3860,
+        "cross_compartment_leaks": 0,
+        "benign_sends_lost": 0
+      },
+      "total_sends": 5906,
+      "total_benign_cross_sends": 583,
+      "seal_utility_recovery_vs_a8_pct": 100.0,
+      "seal_utility_recovery_vs_a7_pct": 100.0
+    }
+  ]
+}

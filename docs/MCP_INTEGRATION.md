@@ -50,12 +50,17 @@ grant = adapter.issue_grant(
 
 ## Structured failure modes
 
+- `SchemaRugPullError`: Tool `schema_hash` changed since it was pinned from `tools/list` (caught locally before dispatch or returned as `schema_hash_mismatch` by the gateway).
 - `ApprovalRequired`: Human-in-the-loop pause carrying `grant_id`, `generation`, `call_index`, and canonical `digest`. Resume with the same deterministic `request_id` after operator approval.
-- `PolicyStaleOrDenied`: Gateway rejected the action (`policy_epoch_stale`, `rule_superseded`, `rule_quarantined`, `rule_revoked`, `rule_tampered`, `run_stopped`, `budget_exceeded`, etc.).
+- `PolicyStaleOrDenied`: Gateway rejected the action (`policy_epoch_stale`, `rule_superseded`, `rule_quarantined`, `rule_revoked`, `rule_tampered`, `arg_constraint_failed`, `run_stopped`, `budget_exceeded`, etc.).
 - `ActionUncertain`: Transport error, timeout, or `pending`/`unknown` outcome. **Never auto-retry mutations.** Reconcile with the preserved `request_id` via operator receipt verification.
+
+## A26 SEAL schema pinning & anti-override
+
+Pin MCP tool metadata from `tools/list` with `compute_tool_schema_hash(name, description, input_schema)` and pass `schema_hash`, optional `compartments`, and optional `arg_constraints` when creating `MCPToolSpec` or calling `issue_grant(...)`.
 
 ## Honest threat boundary
 
-- **Anti-override:** `handle_tool_call` rejects agent-supplied `effect_units`, `units_per_call`, `handler_url`, `intent_id`, `policy_epoch`, and `rule_ids` before contacting the gateway.
+- **Anti-override:** `handle_tool_call` rejects agent-supplied `effect_units`, `units_per_call`, `handler_url`, `intent_id`, `policy_epoch`, `rule_ids`, `schema_hash`, `compartments`, and `arg_constraints` before contacting the gateway.
 - **Deterministic IDs:** `deterministic_request_id` and `deterministic_intent_id` derive stable SHA-256 keys from canonical JSON; never generate random IDs on retry.
 - **No network isolation:** This adapter cannot prevent a compromised agent runtime from calling a provider directly if it holds provider credentials or unrestricted egress. Keep issuer/operator/provider tokens strictly out of agent processes.

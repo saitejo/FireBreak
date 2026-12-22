@@ -29,6 +29,9 @@ class ActionGrant(Action):
     effect_units: dict[str, int] | None = None
     units_per_call: int = Field(default=1, ge=1, le=1_000_000)
     rule_ids: list[str] | None = None
+    compartments: list[str] | None = None
+    schema_hash: str | None = None
+    arg_constraints: dict[str, dict] | None = None
 
 
 class PolicyRuleCreate(BaseModel):
@@ -61,6 +64,7 @@ class Review(BaseModel):
 
 class Invocation(Action):
     request_id: str = Field(pattern=IDENT)
+    schema_hash: str | None = None
 
 
 def unique(pairs):
@@ -94,6 +98,8 @@ class Handler:
     token: str = field(repr=False)
     unit_field: str | None = None
     effect_fields: dict[str, str] | None = None
+    compartments: list[str] | None = None
+    schema_hash: str | None = None
 
     def public(self):
         visible = {"name": self.name, "version": self.version, "effect": self.effect, "url": self.url}
@@ -101,6 +107,10 @@ class Handler:
             visible["unit_field"] = self.unit_field
         if self.effect_fields is not None:
             visible["effect_fields"] = self.effect_fields.copy()
+        if self.compartments is not None:
+            visible["compartments"] = list(self.compartments)
+        if self.schema_hash is not None:
+            visible["schema_hash"] = self.schema_hash
         return visible
 
     def verify_units(self, args, declared, effect_units=None):
@@ -132,6 +142,10 @@ class Handler:
             payload.append({"unit_field": self.unit_field})
         if self.effect_fields is not None:
             payload.append({"effect_fields": self.effect_fields})
+        if self.compartments is not None:
+            payload.append({"compartments": sorted(set(self.compartments))})
+        if self.schema_hash is not None:
+            payload.append({"schema_hash": self.schema_hash})
         canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -183,8 +197,8 @@ def registry(raw):
     entries = {}
     for name, config in tools.items():
         if (not re.fullmatch(TOOL, name) or len(name) > 128 or type(config) is not dict
-                or set(config) - {"unit_field", "effect_fields"} != {"url", "effect", "version", "token"}
-                or not all(isinstance(v, str) for k, v in config.items() if k != "effect_fields")):
+                or set(config) - {"unit_field", "effect_fields", "compartments", "schema_hash"} != {"url", "effect", "version", "token"}
+                or not all(isinstance(v, str) for k, v in config.items() if k not in ("effect_fields", "compartments"))):
             raise RuntimeError("Invalid tool definition")
         target = Handler(name=name, **config)
         if "effect_fields" in config:

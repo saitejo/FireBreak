@@ -14,12 +14,114 @@ import weakref
 from backend.ledger import Denied
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+_COMPARTMENT = re.compile(r"[a-z0-9_-]{1,32}\Z")
 _TOOL = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\Z")
 WRITER_WAIT_SECONDS = 30
 WRITER_EPOCH = 2
 MAX_CHILDREN = 128
 EFFECTS = ("read", "private_read", "write", "external")
 _BINDING = re.compile(r"[0-9a-f]{64}\Z")
+_CONSTRAINT_OPS = frozenset({"eq", "in", "prefix", "suffix", "domain", "lte", "gte", "max_len", "not_contains"})
+
+
+def _normalize_compartments(compartments):
+    if compartments is None:
+        return None
+    if (type(compartments) is not list or not compartments or len(compartments) > 16
+            or any(type(c) is not str or not _COMPARTMENT.fullmatch(c) for c in compartments)):
+        raise Denied("invalid_compartments")
+    return sorted(set(compartments))
+
+
+def _validate_schema_hash(value):
+    if value is None:
+        return None
+    if type(value) is not str or not _BINDING.fullmatch(value):
+        raise Denied("invalid_schema_hash")
+    return value
+
+
+def _validate_arg_constraints(constraints):
+    if constraints is None:
+        return None
+    if type(constraints) is not dict or not constraints:
+        raise Denied("invalid_arg_constraints")
+    for key, rules in constraints.items():
+        if type(key) is not str or not key or type(rules) is not dict or not rules:
+            raise Denied("invalid_arg_constraints")
+        for op, expected in rules.items():
+            if op not in _CONSTRAINT_OPS:
+                raise Denied("invalid_arg_constraints")
+            if op == "eq":
+                if type(expected) not in (str, int, bool, type(None)):
+                    raise Denied("invalid_arg_constraints")
+            elif op == "in":
+                if type(expected) is not list or not expected:
+                    raise Denied("invalid_arg_constraints")
+            elif op in ("prefix", "suffix", "domain", "not_contains"):
+                if type(expected) is not str or not expected:
+                    raise Denied("invalid_arg_constraints")
+            elif op in ("lte", "gte"):
+                if type(expected) is not int:
+                    raise Denied("invalid_arg_constraints")
+            elif op == "max_len":
+                if type(expected) is not int or expected < 0:
+                    raise Denied("invalid_arg_constraints")
+    return json.dumps(constraints, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _match_domain(value, domain):
+    if type(value) is not str or not value:
+        return False
+    lower = value.lower()
+    dom = domain.lower()
+    if "@" in lower:
+        if lower.count("@") != 1:
+            return False
+        local, host = lower.split("@", 1)
+        if not local or not host:
+            return False
+        return host == dom or host.endswith("." + dom)
+    return lower == dom or lower.endswith("." + dom)
+
+
+def _check_arg_constraints(constraints, arguments):
+    if constraints is None:
+        return
+    if type(arguments) is not dict:
+        raise Denied("arg_constraint_failed")
+    for key, rules in constraints.items():
+        if key not in arguments:
+            raise Denied("arg_constraint_failed")
+        val = arguments[key]
+        for op, expected in rules.items():
+            if op == "eq":
+                if type(val) is not type(expected) or val != expected:
+                    raise Denied("arg_constraint_failed")
+            elif op == "in":
+                if not any(type(val) is type(item) and val == item for item in expected):
+                    raise Denied("arg_constraint_failed")
+            elif op == "prefix":
+                if type(val) is not str or not val.startswith(expected):
+                    raise Denied("arg_constraint_failed")
+            elif op == "suffix":
+                if type(val) is not str or not val.endswith(expected):
+                    raise Denied("arg_constraint_failed")
+            elif op == "domain":
+                if not _match_domain(val, expected):
+                    raise Denied("arg_constraint_failed")
+            elif op == "lte":
+                if type(val) is not int or val > expected:
+                    raise Denied("arg_constraint_failed")
+            elif op == "gte":
+                if type(val) is not int or val < expected:
+                    raise Denied("arg_constraint_failed")
+            elif op == "max_len":
+                if type(val) not in (str, list, dict) or len(val) > expected:
+                    raise Denied("arg_constraint_failed")
+            elif op == "not_contains":
+                if type(val) is not str or expected in val:
+                    raise Denied("arg_constraint_failed")
 
 
 def _id(value):
@@ -81,6 +183,13 @@ CREATE TABLE IF NOT EXISTS policy_incident_claims (
 );
 CREATE INDEX IF NOT EXISTS policy_claims_incident
  ON policy_incident_claims(workspace, incident_id);
+CREATE TABLE IF NOT EXISTS action_compartment_taint (
+ workspace TEXT NOT NULL,
+ run_id TEXT NOT NULL,
+ compartment TEXT NOT NULL,
+ calls INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(workspace, run_id, compartment)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS action_grants (
  workspace TEXT NOT NULL, grant_id TEXT NOT NULL, agent TEXT NOT NULL,
  run_id TEXT NOT NULL, tool TEXT NOT NULL, binding TEXT NOT NULL,
@@ -271,6 +380,14 @@ def _install_writer_fence(db):
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
                       END""")
+        if "seal_fence" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN seal_fence INTEGER")
+        _ensure_trigger(db, f"seal_fence_{table}_v1",
+                        f"""CREATE TRIGGER seal_fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.seal_fence IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
         _ensure_trigger(db, f"fence_{table}_v1",
@@ -380,6 +497,12 @@ def _install_policy_epochs(db, signing_key):
         db.execute("ALTER TABLE action_events ADD COLUMN rule_ids TEXT")
     if "gate_decision" not in event_cols:
         db.execute("ALTER TABLE action_events ADD COLUMN gate_decision TEXT")
+    if "compartments" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN compartments TEXT")
+    if "schema_hash" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN schema_hash TEXT")
+    if "arg_constraints" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN arg_constraints TEXT")
     # Fail-closed startup verification of epochs and rule signatures/lineage.
     bad_epoch = db.execute("SELECT 1 FROM policy_epochs WHERE typeof(epoch)!='integer' OR epoch<1 LIMIT 1").fetchone()
     if bad_epoch:
@@ -529,7 +652,7 @@ class ActionLedger:
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None,
                policy_epoch=None, rule_ids=None, gate_decision=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,?,?,?)",
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,seal_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,1,?,?,?)",
             (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH,
              policy_epoch, rule_ids, gate_decision),
         )
@@ -872,7 +995,8 @@ class ActionLedger:
             return {"workspace": workspace, "policy_epoch": epoch}
 
     def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1,
-              *, require_budget=False, intent_id=None, effect=None, effect_units=None, rule_ids=None):
+              *, require_budget=False, intent_id=None, effect=None, effect_units=None, rule_ids=None,
+              compartments=None, schema_hash=None, arg_constraints=None):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -918,15 +1042,20 @@ class ActionLedger:
                     _id(rid)
                     self._check_rule_chain(db, workspace, rid)
                 encoded_rules = json.dumps(canonical_rules, separators=(",", ":"))
+            norm_compartments = _normalize_compartments(compartments)
+            encoded_compartments = json.dumps(norm_compartments, separators=(",", ":")) if norm_compartments is not None else None
+            valid_schema_hash = _validate_schema_hash(schema_hash)
+            encoded_constraints = _validate_arg_constraints(arg_constraints)
             epoch = self._current_epoch(db, workspace)
             self._require_unused(db, workspace, intent_id)
             now = int(time.time())
             if expires_at <= now:
                 raise Denied("grant_expired")
             db.execute(
-                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids,compartments,schema_hash,arg_constraints) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now, units_per_call,
-                 intent_id, effect if intent_id is not None else None, encoded, epoch, encoded_rules),
+                 intent_id, effect if intent_id is not None else None, encoded, epoch, encoded_rules,
+                 encoded_compartments, valid_schema_hash, encoded_constraints),
             )
             self._event(db, workspace, "grant_issued", grant_id=grant_id, policy_epoch=epoch,
                         rule_ids=encoded_rules, gate_decision="issued")
@@ -946,13 +1075,30 @@ class ActionLedger:
         return {"operation_id": row["operation_id"], "status": row["status"], "fresh": fresh}
 
     @classmethod
-    def _generation(cls, db, workspace, run_id):
+    def _generation(cls, db, workspace, run_id, compartments=None):
         budget = cls._budget(db, workspace, run_id)
         root = (budget and budget["parent_run_id"]) or run_id
-        return db.execute(f"""SELECT coalesce(sum(calls),0) FROM action_totals
+        if compartments is None:
+            return db.execute(f"""SELECT coalesce(sum(calls),0) FROM action_totals
+                                  WHERE workspace=? AND run_id IN ({_FAMILY})
+                                    AND effect IN ('private_read','legacy')""",
+                              (workspace, root, workspace, root)).fetchone()[0]
+        names = [*compartments, "*"]
+        placeholders = ",".join("?" for _ in names)
+        return db.execute(f"""SELECT coalesce(sum(calls),0) FROM action_compartment_taint
                               WHERE workspace=? AND run_id IN ({_FAMILY})
-                                AND effect IN ('private_read','legacy')""",
-                          (workspace, root, workspace, root)).fetchone()[0]
+                                AND compartment IN ({placeholders})""",
+                          (workspace, root, workspace, root, *names)).fetchone()[0]
+
+    @staticmethod
+    def _record_compartment_taint(db, workspace, run_id, compartments):
+        targets = compartments if compartments is not None else ["*"]
+        for comp in targets:
+            db.execute(
+                """INSERT INTO action_compartment_taint(workspace,run_id,compartment,calls) VALUES(?,?,?,1)
+                   ON CONFLICT(workspace,run_id,compartment) DO UPDATE SET calls=calls+1""",
+                (workspace, run_id, comp),
+            )
 
     def approve(self, workspace, grant_id, agent, run_id, tool, binding, generation, used_calls):
         """Authorize the next external reservation at one precise private-read generation."""
@@ -961,6 +1107,7 @@ class ActionLedger:
             grant = db.execute("SELECT * FROM action_grants WHERE workspace=? AND grant_id=?",
                                (workspace, grant_id)).fetchone()
             now = int(time.time())
+            grant_comps = json.loads(grant["compartments"]) if (grant and grant["compartments"] is not None) else None
             if (not grant or grant["revoked"] or grant["expires_at"] <= now
                     or grant["used_calls"] >= grant["max_calls"]
                     or (grant["agent"], grant["run_id"], grant["tool"], grant["binding"], grant["used_calls"])
@@ -968,7 +1115,7 @@ class ActionLedger:
                     or type(generation) is not int or generation < 0
                     or (generation == 0 and (grant["intent_effect"] != "external"
                                             or "private_read" not in json.loads(grant["effect_units"] or "{}")))
-                    or self._generation(db, workspace, run_id) != generation):
+                    or self._generation(db, workspace, run_id, grant_comps) != generation):
                 raise Denied("review_scope_mismatch")
             if grant["intent_id"] is None and self._intent_required(db):
                 raise Denied("intent_required")
@@ -988,7 +1135,8 @@ class ActionLedger:
                         rule_ids=grant["rule_ids"], gate_decision="approved")
             return {"approved_until": expires}
 
-    def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding, *, effect="external"):
+    def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding, *,
+                effect="external", schema_hash=None, arguments=None):
 
         with self._transaction(workspace, "reserve") as db:
             for value in (agent, run_id, grant_id, request_id):
@@ -1033,6 +1181,11 @@ class ActionLedger:
             if grant["rule_ids"] is not None:
                 for rid in json.loads(grant["rule_ids"]):
                     self._check_rule_chain(db, workspace, rid)
+            if grant["schema_hash"] is not None and schema_hash != grant["schema_hash"]:
+                raise Denied("schema_hash_mismatch")
+            if grant["arg_constraints"] is not None:
+                _check_arg_constraints(json.loads(grant["arg_constraints"]), arguments)
+            grant_comps = json.loads(grant["compartments"]) if grant["compartments"] is not None else None
             vector = json.loads(grant["effect_units"]) if grant["effect_units"] is not None else None
             if vector is None:
                 self._check_run(db, workspace, run_id, effect, grant["units_per_call"])
@@ -1047,7 +1200,7 @@ class ActionLedger:
             ).fetchone():
                 raise Denied("unresolved_action")
             if effect == "external":
-                generation = self._generation(db, workspace, run_id)
+                generation = self._generation(db, workspace, run_id, grant_comps)
                 if generation or (vector and "private_read" in vector):
                     # Advancing used_calls atomically consumes the approval, even on timeout.
                     approval = db.execute("""SELECT policy_epoch FROM action_reviews WHERE workspace=? AND grant_id=?
@@ -1059,10 +1212,12 @@ class ActionLedger:
                         raise Denied("policy_epoch_stale")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence,seal_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
                  WRITER_EPOCH, intent, grant["effect_units"]),
             )
+            if effect == "private_read" or (vector and "private_read" in vector):
+                self._record_compartment_taint(db, workspace, run_id, grant_comps)
             db.execute(
                 "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",
                 (workspace, grant_id),

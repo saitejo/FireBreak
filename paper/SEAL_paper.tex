@@ -1,0 +1,94 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\newtheorem{theorem}{Theorem}
+
+\title{Conservation Is All You Need: Semiring Effect-Authority Lattices (SEAL) for Provably Safe Multi-Agent Execution}
+\author{\IEEEauthorblockN{Firebreak Systems Research}
+\IEEEauthorblockA{Branch \texttt{work\_best} (Baseline A25 \texttt{d7c1359}, Candidate A26 SEAL)}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Autonomous AI agents execute irreversible tool calls across enterprise APIs via protocols such as the Model Context Protocol (MCP). Existing agent gateways rely on stateless per-request policy engines (CEL, Cedar, OPA), heuristic scanners, or signed plan tokens without transactional state, leaving them vulnerable to TOCTOU races, lost-receipt retries, policy-epoch drift, MCP tool-schema rug pulls, and compound private-read-plus-external exfiltration. We present \textbf{SEAL} (Semiring Effect-Authority Lattices), a deterministic pre-action authorization model and ACID conservation ledger implemented in Firebreak. SEAL models authority as a product lattice $\mathcal{L} = \mathcal{C} \times \mathcal{T} \times \mathcal{I} \times \mathcal{P} \times \mathcal{S}$, enforced atomically inside SQLite WAL \texttt{BEGIN IMMEDIATE}. We prove five formal theorems covering conservation under concurrency, compartment non-interference, policy-epoch monotonicity, rug-pull resistance, and fail-closed writer fencing. In paired A24-vs-A25 ablations, Firebreak eliminates all 16/16 concurrent stale-epoch admissions with 100k-op reservation p95 latency of $0.789\,\text{ms}$. (A26 SEAL oracle and paired latency results will be inserted from \texttt{docs/seal-*.json} upon completion.)
+\end{abstract}
+
+\section{Introduction}
+Tool-using AI agents combine untrusted context ingestion with privileged side-effect execution. Production failures cluster into three classes: (1)~\emph{conservation violations} from retries, bursts, or cross-grant splitting; (2)~\emph{state and provenance drift} when grants outlive rules, approvals, or MCP tool schemas; and (3)~\emph{coarse taint paralysis} when a global read-before-send lock blocks unrelated workflows. Firebreak treats every external effect as a conserved resource governed by an atomic \texttt{reserve $\to$ execute $\to$ commit/reconcile} ledger.
+
+\section{Threat Model and Assumptions}
+We consider an adversary capable of indirect prompt injection, concurrent duplicate requests, timeout/lost-receipt retries, mixed-version writer access, and post-approval MCP schema mutation (rug pulls). The Trusted Computing Base (TCB) comprises the Firebreak gateway, its durable SQLite WAL database, the trusted grant issuer, and the HMAC policy-signing key.
+
+\section{SEAL Formal Model}
+We define the authority lattice:
+\[
+  \mathcal{L} = \mathcal{C} \times \mathcal{T} \times \mathcal{I} \times \mathcal{P} \times \mathcal{S}
+\]
+combining: (i)~compartment-indexed taint vectors $\vec{g} \in \mathbb{N}^{\Sigma \cup \{*\}}$ with global wildcard $*$; (ii)~monotonic temporal and budget conservation caps; (iii)~canonical idempotency keys $(w, g, r)$ with no auto-retry on \texttt{uncertain} outcomes; (iv)~HMAC-SHA256 signed policy epochs and rule-supersession DAGs; and (v)~pinned SHA-256 \texttt{schema\_hash} values plus linear-time total JSON predicates (\texttt{eq}, \texttt{in}, \texttt{prefix}, \texttt{suffix}, \texttt{domain}, \texttt{lte}, \texttt{gte}, \texttt{max\_len}, \texttt{not\_contains}; no \texttt{eval}, no regex).
+
+\section{Formal Theorems}
+\begin{theorem}[ACID Effect Conservation]
+Under any interleaving of $n \ge 1$ concurrent workers, duplicate retries, and crashes, the sum of reserved, committed, and uncertain effect units never exceeds the authorized cap $L$.
+\end{theorem}
+\begin{proof}
+By induction over serialized \texttt{BEGIN IMMEDIATE} transactions. Admission requires fresh \texttt{request\_id} and $R+C+U+\delta \le L$. Uncertain outcomes remain charged, preventing decrement on unknown side effects.
+\end{proof}
+
+\begin{theorem}[Compartment Non-Interference]
+For disjoint compartment sets $G \cap C = \emptyset$ ($* \notin G \cup C$), a tagged \texttt{private\_read} on $C$ does not invalidate an approved external grant tagged with $G$, whereas any read touching $G$ or untagged ($*$) invalidates it.
+\end{theorem}
+\begin{proof}
+Untagged reads increment $g[*]$, violating $g[*]=a[*]$ universally. Tagged reads on $C$ increment only $\{g[c] \mid c \in C\}$ (and legacy global counters seen only by untagged grants), leaving $g[k]=a[k]$ intact for all $k \in G$.
+\end{proof}
+
+\begin{theorem}[Policy-Epoch Monotonicity]
+Once epoch advances from $e$ to $e' > e$, no grant or approval from $e$ can be newly admitted; tampered rule payloads fail closed on read or startup.
+\end{theorem}
+\begin{proof}
+\texttt{SEAL-Reserve} checks exact epoch equality and HMAC-SHA256 integrity inside \texttt{BEGIN IMMEDIATE}, serialized with epoch bumps.
+\end{proof}
+
+\begin{theorem}[MCP Schema Rug-Pull Resistance]
+If a handler or grant pins \texttt{schema\_hash} $=h$, no invocation with $h' \ne h$ can be admitted, even with valid operator approval.
+\end{theorem}
+\begin{proof}
+Step~5 of \texttt{SEAL-Reserve} verifies exact SHA-256 equality unconditionally before approval checks return allow.
+\end{proof}
+
+\begin{theorem}[Fail-Closed Obsolete-Writer Fencing]
+Archived writers omitting \texttt{policy\_fence=1} or \texttt{seal\_fence=1} cannot mutate protected ledger tables.
+\end{theorem}
+\begin{proof}
+SQLite \texttt{BEFORE INSERT/UPDATE} triggers abort any row with \texttt{NEW.*\_fence IS NOT 1}.
+\end{proof}
+
+\section{Empirical Evaluation}
+\begin{table}[h]
+\centering
+\caption{A24 (\texttt{a255f7c}) vs.\ A25 (\texttt{d7c1359}) Trace Results}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Scenario & A24 & A25 \\
+\midrule
+\texttt{superseded\_rule} & 200 (1 POST) & 403 (0 POSTs) \\
+\texttt{epoch\_bump} & 200 (1 POST) & 403 (0 POSTs) \\
+\texttt{quarantined\_lineage} (3-hop) & 200 (1 POST) & 403 (0 POSTs) \\
+\texttt{duplicate\_incident\_claim} & 0 claims & 2 distinct claims \\
+\texttt{race\_epoch\_bump} (16-way) & 16/16 allowed & 0/16 allowed \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At 100k operations (\texttt{docs/policy-startup.json}), A25 adds $+1.5\%$ reopen latency ($70.632 \to 71.688\,\text{ms}$) and $+11.3\%$ reservation median ($0.582 \to 0.647\,\text{ms}$, p95 $0.789\,\text{ms}$). Writer fencing blocks 12/12 obsolete A24 operations.
+
+For A26 (SEAL) against frozen A25 (\texttt{d7c1359}), \texttt{docs/seal-trace} blocks both \texttt{schema\_rug\_pull} and \texttt{arg\_predicate\_violation} ($200 \to 403$, 0 POSTs) while recovering \texttt{after\_hr} ($403 \to 200$) and keeping \texttt{after\_support} and \texttt{after\_global} denied ($403$). In the finite-state oracle (\texttt{docs/seal-oracle.json}, seed 731, 2{,}000 trials $\times$ 12 steps), SEAL achieves \textbf{0 cross-compartment leaks} and \textbf{100.0\% benign recovery} across $K=2$ (315 sends; A7 lost 315, A8 lost 232), $K=3$ (492; A7 lost 492, A8 lost 371), and $K=4$ (583; A7 lost 583, A8 lost 442). Writer fencing blocks 12/12 obsolete A25 operations (\texttt{docs/seal-writer-fencing.json}). At 100k ops (\texttt{docs/seal-startup.json}), A26 adds $+1.1\%$ reopen ($72.571 \to 73.352\,\text{ms}$), $+12.1\%$ reservation median ($0.618 \to 0.693\,\text{ms}$), and $+20.3\%$ p95 ($0.763 \to 0.918\,\text{ms}$).
+
+In bounded formal verification (\texttt{docs/seal-formal-verify.json}), all theorems pass with \textbf{0 counterexamples} (T0: 2 witnesses; T1: 27 states; T2: 680 states for $K \in \{1,2,3,4,8\}$; T3: 4 states; T4: 64 states; T5: 27 states). In the 10-attack-class matrix (\texttt{docs/seal-sota-bench.json}), RBAC/CEL scores 1/10, CaMeL 2/10, FIDES 1/10, \texttt{mcp-scan} 1/10, Airlock 2/10, and SEAL 10/10, with CaMeL/FIDES complementing SEAL on intra-LLM variable dataflow.
+
+\section{Related Work and Conclusion}
+Prior systems such as \texttt{agentgateway/agentgateway}, AWS Bedrock AgentCore Policy (Cedar), Permit.io MCP Gateway, Invariant Labs' \texttt{mcp-scan}, and ArmorIQ address federation, RBAC/ABAC, schema scanning, or signed intent plans individually, without ACID conservation (see \texttt{docs/COMPETITIVE\_TEARDOWN.md}). Our retry and idempotency semantics build on the AWS Builders' Library, RIFL (SOSP 2015), and RFC 3290. SEAL unifies compartment taint, signed policy epochs, schema pinning, and total predicates in a single-file SQLite WAL ledger with sub-millisecond median overhead.
+
+\end{document}

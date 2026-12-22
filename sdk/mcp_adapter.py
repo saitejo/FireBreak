@@ -37,6 +37,9 @@ FORBIDDEN_AGENT_FIELDS = frozenset({
     "intent_id",
     "policy_epoch",
     "rule_ids",
+    "schema_hash",
+    "compartments",
+    "arg_constraints",
 })
 
 POLICY_DENIAL_REASONS = frozenset({
@@ -99,6 +102,30 @@ class PolicyStaleOrDenied(GatewayError):
         self.grant_id = grant_id
 
 
+class SchemaRugPullError(PolicyStaleOrDenied):
+    """MCP tool schema or description changed since it was pinned."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tool: str = "",
+        grant_id: str = "",
+        expected_hash: str = "",
+        actual_hash: str = "",
+        status_code: int | None = 403,
+    ):
+        super().__init__(
+            message,
+            reason="schema_hash_mismatch",
+            status_code=status_code,
+            tool=tool,
+            grant_id=grant_id,
+        )
+        self.expected_hash = expected_hash
+        self.actual_hash = actual_hash
+
+
 class ActionUncertain(UncertainAction):
     """Outcome is pending/unknown or transport failed. Never auto-retry."""
 
@@ -124,6 +151,24 @@ def canonical_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
 def canonical_json(value: Any) -> str:
     """Serialize a validated value into canonical sorted JSON."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def compute_tool_schema_hash(
+    name: str,
+    description: str = "",
+    input_schema: dict[str, Any] | None = None,
+) -> str:
+    """Compute a deterministic SHA-256 hex digest over MCP tool metadata.
+
+    Bind the returned hash from ``tools/list`` into the Firebreak grant and
+    pass it on ``tools/call`` to fail closed against silent tool rug pulls.
+    """
+    payload = {
+        "name": _tool(name),
+        "description": description if isinstance(description, str) else "",
+        "inputSchema": input_schema if input_schema is not None else {},
+    }
+    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
 def canonical_digest(
@@ -215,6 +260,9 @@ class MCPToolSpec:
     unit_field: str | None = None
     effect_fields: dict[str, str] | None = None
     requires_intent: bool = False
+    schema_hash: str | None = None
+    compartments: tuple[str, ...] | list[str] | None = None
+    arg_constraints: dict[str, dict[str, Any]] | None = None
     description: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -328,6 +376,9 @@ class FirebreakMCPAdapter:
         max_calls: int = 1,
         intent_id: str | None = None,
         business_key: str | None = None,
+        schema_hash: str | None = None,
+        compartments: list[str] | tuple[str, ...] | None = None,
+        arg_constraints: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Trusted backend helper: compute exact unit counts and issue a grant."""
         if self._issuer is None:
@@ -346,8 +397,22 @@ class FirebreakMCPAdapter:
                     intent_id = deterministic_intent_id(business_key, tool_name, args)
                 else:
                     raise ValueError(f"Tool '{tool_name}' requires intent_id or business_key")
+            if schema_hash is None:
+                schema_hash = spec.schema_hash
+            if compartments is None and spec.compartments is not None:
+                compartments = list(spec.compartments)
+            if arg_constraints is None:
+                arg_constraints = spec.arg_constraints
         elif intent_id is None and business_key is not None:
             intent_id = deterministic_intent_id(business_key, tool_name, args)
+
+        extra: dict[str, Any] = {}
+        if schema_hash is not None:
+            extra["schema_hash"] = schema_hash
+        if compartments is not None:
+            extra["compartments"] = list(compartments)
+        if arg_constraints is not None:
+            extra["arg_constraints"] = arg_constraints
 
         return self._issuer.issue(
             grant_id=grant_id,
@@ -360,6 +425,7 @@ class FirebreakMCPAdapter:
             units_per_call=units_per_call,
             intent_id=intent_id,
             effect_units=effect_units,
+            **extra,
         )
 
     def handle_tool_call(
@@ -371,22 +437,39 @@ class FirebreakMCPAdapter:
         request_id: str | None = None,
         call_index: int = 0,
         generation: int = 0,
+        schema_hash: str | None = None,
     ) -> dict[str, Any]:
         """Execute a standard MCP ``tools/call`` request through Firebreak.
 
         Raises:
             ValueError: Invalid envelope, unknown tool, or forbidden override field.
+            SchemaRugPullError: Tool schema hash changed since pinning.
             ApprovalRequired: Gateway requires operator approval before dispatch.
             PolicyStaleOrDenied: Gateway denied by policy epoch, rule, budget, or stop.
             ActionUncertain: Outcome is pending/unknown or transport failed. Do NOT retry.
         """
         tool_name, raw_args = _parse_mcp_call(request)
-        if self._tools and tool_name not in self._tools:
+        spec = self._tools.get(tool_name)
+        if self._tools and spec is None:
             raise ValueError(f"Unknown or unregistered tool: {tool_name}")
 
         # Reject any agent attempt to override gateway-enforced fields.
         _check_no_forbidden_fields(raw_args)
         args = canonical_arguments(raw_args)
+
+        effective_schema_hash = schema_hash
+        if spec is not None and spec.schema_hash is not None:
+            if schema_hash is not None and schema_hash != spec.schema_hash:
+                raise SchemaRugPullError(
+                    f"Tool '{tool_name}' schema hash mismatch against pinned value",
+                    tool=tool_name,
+                    grant_id=grant_id,
+                    expected_hash=spec.schema_hash,
+                    actual_hash=schema_hash,
+                    status_code=None,
+                )
+            if effective_schema_hash is None:
+                effective_schema_hash = spec.schema_hash
 
         run_id = _identifier(run_id)
         grant_id = _identifier(grant_id)
@@ -397,13 +480,15 @@ class FirebreakMCPAdapter:
         )
         digest = canonical_digest(tool_name, args, run_id=run_id, grant_id=grant_id)
 
-        body = {
+        body: dict[str, Any] = {
             "run_id": run_id,
             "grant_id": grant_id,
             "request_id": req_id,
             "tool": tool_name,
             "arguments": args,
         }
+        if effective_schema_hash is not None:
+            body["schema_hash"] = effective_schema_hash
 
         http = getattr(self._agent, "_http", None)
         if http is None:
@@ -427,6 +512,14 @@ class FirebreakMCPAdapter:
         if not 200 <= response.status_code < 300:
             detail = _extract_detail(response)
             lower = detail.lower()
+            if lower == "schema_hash_mismatch":
+                raise SchemaRugPullError(
+                    detail or "Tool schema hash mismatch",
+                    tool=tool_name,
+                    grant_id=grant_id,
+                    actual_hash=effective_schema_hash or "",
+                    status_code=response.status_code,
+                )
             if (
                 lower in ("private_run", "approval_required")
                 or "approval" in lower

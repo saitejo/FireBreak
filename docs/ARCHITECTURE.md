@@ -86,6 +86,15 @@ Each workspace carries a monotonic `policy_epoch` (starting at 1), incremented w
 
 Grants and approvals record the `policy_epoch` at creation, and grants may bind optional `rule_ids`. Inside `BEGIN IMMEDIATE`, `reserve(...)` checks that the grant and any approval match the current workspace `policy_epoch` and that every bound rule and `derived_from_rule_id` ancestor is active, unsuperseded, and untampered. `action_events` logs `policy_epoch`, `rule_ids`, and `gate_decision`. A `policy_fence` column and `policy_fence_{table}_v1` trigger prevent archived A24 writers from mutating an upgraded volume.
 
+## SEAL: compartment taint, schema pinning, and total predicates (A26)
+
+A26 extends the gateway with three fail-closed controls:
+1. **Compartment-indexed taint lattice (`compartments`):** Canonical sorted lowercase tokens (`^[a-z0-9_-]{1,32}$`, max 16) tracked per `(workspace, run_id, compartment)` in `action_compartment_taint`. Untagged `private_read` taints `"*"` (global) and invalidates all external grants; tagged `private_read` increments both its compartment and the global legacy count (keeping untagged external grants fail-closed); tagged external grants check only `"*"` plus their own `compartments`.
+2. **MCP schema rug-pull pinning (`schema_hash`):** 64-char lowercase SHA-256 folded into the immutable grant binding and checked on `POST /v1/actions` (`schema_hash_mismatch` on mismatch).
+3. **Total deterministic argument predicates (`arg_constraints`):** Linear-time operators (`eq`, `in`, `prefix`, `suffix`, `domain`, `lte`, `gte` rejecting `bool`, `max_len`, `not_contains`) with no regex or eval, validated at issuance (`invalid_arg_constraints`) and evaluated inside `BEGIN IMMEDIATE` (`arg_constraint_failed`).
+
+A `seal_fence` column and `seal_fence_{table}_v1` trigger block archived A25 writers (12/12 fenced).
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.

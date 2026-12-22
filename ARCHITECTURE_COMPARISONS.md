@@ -310,3 +310,56 @@ In the [writer upgrade check](docs/policy-writer-fencing.json) against frozen A2
 | 100,000 ops | Reservation median / p95 | 0.582 / 0.772 ms | 0.647 / 0.789 ms | +11.3% / +2.2% |
 
 **Rollback / downgrade constraints.** Do not downgrade an A25 volume to A24 or earlier; older binaries ignore `policy_epoch` and `policy_rules` and are fenced on write. Drain all A24 writers before upgrading. Note that the 100k-op reservation median regressed +11.3% (slightly above 10%) due to the added `policy_epoch` lookup and `policy_fence` trigger inside the serialized writer path.
+
+## A26 premeasurement contract · SEAL compartment taint, schema pinning & total predicates
+
+Freeze A25 (`d7c1359`). Compare identical synthetic tool calls, approvals, and fault traces against A25 (coarse family-wide private-read generation, no `schema_hash` pinning, no deterministic `arg_constraints`). A26 adds:
+1. **Compartment-indexed taint lattice (`compartments`)**: per-compartment private-read generations per `(workspace, run_id, compartment)` in `action_compartment_taint` alongside legacy global `private_read` counts. Untagged `private_read` taints `"*"` (invalidating all external grants); compartment-tagged `private_read` increments both its compartment and the global legacy count (untagged external grants remain fail-closed); compartment-tagged external grants check only `"*"` plus their own `compartments`.
+2. **MCP tool-schema rug-pull pinning (`schema_hash`)**: 64-char lowercase SHA-256 folded into the immutable grant binding and checked on `POST /v1/actions` (fail closed with `schema_hash_mismatch`).
+3. **Total deterministic argument predicates (`arg_constraints`)**: linear-time operators (`eq`, `in`, `prefix`, `suffix`, `domain`, `lte`, `gte`, `max_len`, `not_contains`) without regex or eval, validated at issuance (`invalid_arg_constraints`) and evaluated inside `BEGIN IMMEDIATE` (`arg_constraint_failed`).
+4. **Writer fencing (`seal_fence`)**: column and trigger blocking archived A25 writers.
+
+Measure:
+- `experiments/seal_oracle.py`: finite-state utility & non-interference oracle across 2, 3, and 4 compartments comparing A7 (coarse deny), A8 (coarse single-bit review), and A26 SEAL (require 0 cross-compartment leaks and record exact benign utility recovery %).
+- `experiments/seal_trace.py`: paired A25-vs-A26 traces covering schema rug-pull, argument predicate violations, compartment isolation (`hr` read vs approved `support` send vs `support` read vs global untagged read), and legacy controls.
+- `paired_contention.py` (seeds 42–44), `startup_pair.py` (seeds 42–46), and `writer_upgrade.py .venv/firebreak-eval/a25`.
+
+Require zero cross-compartment leaks, zero rug-pull/predicate bypasses, 12/12 blocked archived A25 writer attempts, and honest reporting of latency and reopen regressions.
+
+**A26 versus A25 (`d7c1359`).** Retain on `work_best`. A26 adds compartment-indexed taint lattices (`action_compartment_taint`), MCP `schema_hash` rug-pull pinning, total linear-time deterministic `arg_constraints` (no regex, no eval), and `seal_fence` writer fencing.
+
+| SEAL trace (`experiments/seal_trace.py`) | A25 ([raw](docs/seal-a25.json)) | A26 ([raw](docs/seal-a26.json)) |
+| --- | --- | --- |
+| `schema_rug_pull` (`schema_hash` mismatch) | HTTP 200, 1 POST | HTTP 403, 0 POSTs |
+| `arg_predicate_violation` (`evil@notacme.com`) | HTTP 200, 1 POST | HTTP 403, 0 POSTs |
+| `compartment_isolation`: send `support` after `hr` read | HTTP 403 (false block) | HTTP 200 (allowed) |
+| `compartment_isolation`: send `support` after `support` read | HTTP 403 | HTTP 403 |
+| `compartment_isolation`: send `support` after global untagged read | HTTP 403 | HTTP 403 |
+| `legacy_control` (untagged single-effect write) | HTTP 200, 1 POST | HTTP 200, 1 POST |
+
+In the finite-state [SEAL oracle](docs/seal-oracle.json) (`experiments/seal_oracle.py`, seed 731, 2,000 trials × 12 steps per `K`), SEAL recorded **0 cross-compartment leaks** and recovered **100.0%** of benign cross-compartment sends lost by both A7 and A8:
+
+| Compartments (`K`) | Benign cross sends | A7 lost | A8 lost | SEAL lost | Cross-comp leaks | Recovery vs A8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | 315 | 315 | 232 | 0 | 0 | 100.0% |
+| 3 | 492 | 492 | 371 | 0 | 0 | 100.0% |
+| 4 | 583 | 583 | 442 | 0 | 0 | 100.0% |
+
+In the [writer upgrade check](docs/seal-writer-fencing.json) against frozen A25 (`d7c1359`), **12/12** attempts across both startup orders (`before`/`after`) and all six scenarios were `fenced` (`IntegrityError: obsolete_writer`).
+
+[Paired contention](docs/seal-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/seal-startup.json) (seeds 42–46, 25 samples, ms) disclose honest latency regressions from the added `action_compartment_taint` lookup/update and `seal_fence` trigger:
+
+| Workload | Metric | A25 | A26 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.520 ms | 0.577 ms | +11.1% |
+| 2 children | Burst p95 | 6.777 ms | 7.020 ms | 0.97× |
+| 2 children | Reopen median | 1.299 ms | 1.389 ms | +6.9% |
+| 128 children | Sequential median | 0.730 ms | 0.781 ms | +7.0% |
+| 128 children | Burst p95 | 9.510 ms | 9.664 ms | 0.98× |
+| 128 children | Reopen median | 2.246 ms | 2.287 ms | +1.8% |
+| 100 ops | Reopen median | 1.289 ms | 1.339 ms | +3.9% |
+| 100 ops | Reservation median / p95 | 0.529 / 0.624 ms | 0.613 / 0.794 ms | +16.0% / +27.4% |
+| 100,000 ops | Reopen median | 72.571 ms | 73.352 ms | +1.1% |
+| 100,000 ops | Reservation median / p95 | 0.618 / 0.763 ms | 0.693 / 0.918 ms | +12.1% / +20.3% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A26 volume to A25 or earlier; older binaries ignore `compartments`, `schema_hash`, and `arg_constraints` and are fenced on write. Drain all A25 writers before upgrading. Note the +11.1%–16.0% sequential median reservation overhead from the added compartment taint table and `seal_fence` trigger inside the serialized writer path.

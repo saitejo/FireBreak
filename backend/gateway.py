@@ -351,9 +351,16 @@ def create_app(env=None, *, transport=None):
             if "effect_units" in body.model_fields_set and body.effect_units is None:
                 raise HTTPException(422, "invalid_unit_count")
             handler.verify_units(body.arguments, body.units_per_call, body.effect_units)
+            grant_kwargs = body.model_dump(exclude={"arguments"})
+            if grant_kwargs.get("compartments") is None and handler.compartments is not None:
+                grant_kwargs["compartments"] = list(handler.compartments)
+            if grant_kwargs.get("schema_hash") is None and handler.schema_hash is not None:
+                grant_kwargs["schema_hash"] = handler.schema_hash
+            elif handler.schema_hash is not None and grant_kwargs.get("schema_hash") != handler.schema_hash:
+                raise HTTPException(422, "schema_hash_mismatch")
             return app.state.actions.issue(workspace, binding=handler.binding(body.arguments),
                                            require_budget=handler.unit_field is not None, effect=handler.effect,
-                                           **body.model_dump(exclude={"arguments"}))
+                                           **grant_kwargs)
 
         @app.post("/v1/action-runs", dependencies=[Depends(trusted)])
         def create_run(body: Run):
@@ -399,8 +406,11 @@ def create_app(env=None, *, transport=None):
             if handler is None:
                 raise HTTPException(403, "unregistered_tool")
             ledger = app.state.actions
+            if handler.schema_hash is not None and body.schema_hash != handler.schema_hash:
+                raise HTTPException(403, "schema_hash_mismatch")
             receipt = ledger.reserve(workspace, agent, binding=handler.binding(body.arguments), effect=handler.effect,
-                                     **body.model_dump(exclude={"arguments"}))
+                                     schema_hash=body.schema_hash, arguments=body.arguments,
+                                     **body.model_dump(exclude={"arguments", "schema_hash"}))
             if not receipt["fresh"]:
                 return receipt
             op = receipt["operation_id"]

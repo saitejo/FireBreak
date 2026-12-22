@@ -80,7 +80,7 @@ class ActionIssuerClient(_Client):
             raise GatewayError("Invalid run budget response")
         return body
 
-    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None, rule_ids=None):
+    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None, rule_ids=None, compartments=None, schema_hash=None, arg_constraints=None):
         if type(max_calls) is not int or not 1 <= max_calls <= 1000:
             raise ValueError("Invalid max_calls")
         if type(units_per_call) is not int or not 1 <= units_per_call <= 1_000_000:
@@ -110,10 +110,23 @@ class ActionIssuerClient(_Client):
             if type(rule_ids) is not list or not rule_ids or any(type(r) is not str for r in rule_ids):
                 raise ValueError("Invalid rule_ids")
             body["rule_ids"] = sorted({_identifier(r) for r in rule_ids})
+        if compartments is not None:
+            if (type(compartments) is not list or not compartments or len(compartments) > 16
+                    or any(type(c) is not str or not re.fullmatch(r"[a-z0-9_-]{1,32}", c) for c in compartments)):
+                raise ValueError("Invalid compartments")
+            body["compartments"] = sorted(set(compartments))
+        if schema_hash is not None:
+            if type(schema_hash) is not str or not re.fullmatch(r"[0-9a-f]{64}", schema_hash):
+                raise ValueError("Invalid schema_hash")
+            body["schema_hash"] = schema_hash
+        if arg_constraints is not None:
+            if type(arg_constraints) is not dict or not arg_constraints:
+                raise ValueError("Invalid arg_constraints")
+            body["arg_constraints"] = dict(arg_constraints)
         if units_per_call != 1:
             body["units_per_call"] = units_per_call
         result = self._post("/v1/action-grants", body)
-        public = {k: v for k, v in body.items() if k not in ("arguments", "rule_ids")}
+        public = {k: v for k, v in body.items() if k not in ("arguments", "rule_ids", "compartments", "arg_constraints")}
         if any(type(result.get(k)) is not type(v) or result[k] != v for k, v in public.items()):
             raise GatewayError("Invalid action grant response")
         if rule_ids is not None:
@@ -126,6 +139,10 @@ class ActionIssuerClient(_Client):
             if echo_rules != body["rule_ids"]:
                 raise GatewayError("Invalid action grant response")
             public["rule_ids"] = list(body["rule_ids"])
+        if compartments is not None:
+            public["compartments"] = list(body["compartments"])
+        if arg_constraints is not None:
+            public["arg_constraints"] = dict(body["arg_constraints"])
         if effect_units is not None:
             echo = result.get("effect_units")
             if (type(echo) is not dict or set(echo) != set(effect_units)
@@ -148,9 +165,13 @@ class ActionIssuerClient(_Client):
 class ActionAgentClient(_Client):
     """Agent-scoped credential only. Preserve request IDs across restarts."""
 
-    def execute(self, *, run_id, grant_id, request_id, tool, arguments):
+    def execute(self, *, run_id, grant_id, request_id, tool, arguments, schema_hash=None):
         body = dict(run_id=_identifier(run_id), grant_id=_identifier(grant_id),
                     request_id=_identifier(request_id), tool=_tool(tool), arguments=_arguments(arguments))
+        if schema_hash is not None:
+            if type(schema_hash) is not str or not re.fullmatch(r"[0-9a-f]{64}", schema_hash):
+                raise ValueError("Invalid schema_hash")
+            body["schema_hash"] = schema_hash
         try:
             result = self._post("/v1/actions", body)
         except GatewayError as exc:
