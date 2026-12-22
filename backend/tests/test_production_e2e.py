@@ -402,3 +402,196 @@ def test_live_tcp_auth_and_malformed_http() -> None:
         finally:
             _stop_proc(g_proc)
             _stop_proc(h_proc)
+
+
+def test_live_tcp_graceful_sigterm_drain() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "actions.db"
+        hp, gp1, gp2 = _free_port(), _free_port(), _free_port()
+        h_proc = g_proc1 = g_proc2 = None
+        try:
+            h_proc = _spawn_handler(hp)
+            g_proc1 = _spawn_gateway(db, gp1, hp)
+            base1 = f"http://127.0.0.1:{gp1}"
+            r = httpx.post(
+                f"{base1}/v1/action-runs",
+                headers=_h_iss(),
+                json={"run_id": "term-run", "limits": {"read": 1, "private_read": 1, "write": 5, "external": 1}},
+                timeout=5.0,
+            )
+            assert r.status_code in (200, 201), r.text
+
+            g_proc1.send_signal(signal.SIGTERM)
+            rc = g_proc1.wait(timeout=5.0)
+            g_proc1 = None
+            assert rc in (0, -signal.SIGTERM)
+
+            g_proc2 = _spawn_gateway(db, gp2, hp)
+            base2 = f"http://127.0.0.1:{gp2}"
+            av = httpx.get(f"{base2}/v1/audit/verify", headers=_h_opr(), timeout=5.0)
+            assert av.status_code == 200 and av.json()["ok"] is True
+        finally:
+            _stop_proc(g_proc2)
+            _stop_proc(g_proc1)
+            _stop_proc(h_proc)
+
+
+def test_live_tcp_handler_500_and_malformed_json_hold_capacity() -> None:
+    """Real handler returning HTTP 500 or malformed JSON never triggers duplicate retries."""
+    from experiments.prod_soak_test import _spawn_soak_gateway
+
+    fault_handler = r"""
+import json, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+port = int(sys.argv[1])
+lock = threading.Lock()
+post_count = 0
+
+class FaultHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code, body_bytes, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body_bytes)))
+        self.end_headers()
+        self.wfile.write(body_bytes)
+
+    def do_GET(self):
+        if self.path == "/health":
+            return self._send(200, b'{"ok":true}')
+        if self.path == "/stats":
+            with lock:
+                return self._send(200, json.dumps({"post_count": post_count}).encode())
+        return self._send(404, b'{"error":"not_found"}')
+
+    def do_POST(self):
+        global post_count
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            body = {}
+        with lock:
+            post_count += 1
+        mode = body.get("mode", "500")
+        if mode == "malformed":
+            return self._send(200, b"{not-valid-json")
+        return self._send(500, b'{"error":"downstream_boom"}')
+
+ThreadingHTTPServer(("127.0.0.1", port), FaultHandler).serve_forever()
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "actions.db"
+        hp, gp = _free_port(), _free_port()
+        h_proc = g_proc = None
+        try:
+            h_proc = subprocess.Popen(
+                [sys.executable, "-c", fault_handler, str(hp)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _wait_http(f"http://127.0.0.1:{hp}/health")
+            g_proc = _spawn_soak_gateway(db, gp, hp)
+            base = f"http://127.0.0.1:{gp}"
+
+            httpx.post(
+                f"{base}/v1/action-runs",
+                headers=_h_iss(),
+                json={"run_id": "fault-run", "limits": {"read": 0, "private_read": 0, "write": 10, "external": 0}},
+                timeout=5.0,
+            )
+            exp = int(time.time()) + 600
+            for idx, mode in enumerate(("500", "malformed")):
+                gid = f"fault-g-{idx}"
+                httpx.post(
+                    f"{base}/v1/action-grants",
+                    headers=_h_iss(),
+                    json={
+                        "grant_id": gid,
+                        "agent": "agent-1",
+                        "run_id": "fault-run",
+                        "tool": "refund_order",
+                        "arguments": {"mode": mode},
+                        "expires_at": exp,
+                        "max_calls": 1,
+                    },
+                    timeout=5.0,
+                )
+                req = {
+                    "run_id": "fault-run",
+                    "grant_id": gid,
+                    "request_id": f"fault-req-{idx}",
+                    "tool": "refund_order",
+                    "arguments": {"mode": mode},
+                }
+                r1 = httpx.post(f"{base}/v1/actions", headers=_h_agt(), json=req, timeout=5.0)
+                r2 = httpx.post(f"{base}/v1/actions", headers=_h_agt(), json=req, timeout=5.0)
+                assert r1.status_code in (200, 502, 503, 504), r1.text
+                assert r2.status_code in (200, 409, 502, 503, 504), r2.text
+
+            stats = httpx.get(f"http://127.0.0.1:{hp}/stats", timeout=5.0).json()
+            assert stats["post_count"] == 2, f"Expected 2 handler POSTs (no auto-retry), got {stats['post_count']}"
+        finally:
+            _stop_proc(g_proc)
+            _stop_proc(h_proc)
+
+
+def test_live_tcp_exclusive_lock_blocks_second_gateway() -> None:
+    """Two real uvicorn processes with FB_EXCLUSIVE_LOCK=yes on the same DB: second fails closed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "actions.db"
+        hp, gp1, gp2 = _free_port(), _free_port(), _free_port()
+        h_proc = g_proc1 = g_proc2 = None
+        try:
+            h_proc = _spawn_handler(hp)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "FB_MODE": "gateway",
+                    "FB_WORKSPACE": "lock-e2e",
+                    "DATA_DIR": str(db.parent),
+                    "FB_EXCLUSIVE_LOCK": "yes",
+                    "FB_ISSUER_TOKEN": ISS_TOKEN,
+                    "FB_OPERATOR_TOKEN": OPR_TOKEN,
+                    "FB_AGENTS": json.dumps({"agent-1": AGT_TOKEN}),
+                    "FB_REQUIRE_RUN_BUDGET": "yes",
+                    "FB_REQUIRE_ACTION_INTENT": "no",
+                    "FB_TOOLS": json.dumps(
+                        {
+                            "refund_order": {
+                                "url": "https://handler.internal.local/tool",
+                                "token": "tol_" + "T1u2V3w4X5y6Z7a8B9c0D1e2F3g4H5i6",
+                                "effect": "write",
+                                "version": "v1",
+                            }
+                        }
+                    ),
+                }
+            )
+            cmd1 = [
+                sys.executable, "-m", "uvicorn", "backend.gateway:create_app",
+                "--factory", "--host", "127.0.0.1", "--port", str(gp1), "--log-level", "warning",
+            ]
+            g_proc1 = subprocess.Popen(cmd1, cwd=str(REPO_ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _wait_http(f"http://127.0.0.1:{gp1}/health")
+
+            cmd2 = [
+                sys.executable, "-m", "uvicorn", "backend.gateway:create_app",
+                "--factory", "--host", "127.0.0.1", "--port", str(gp2), "--log-level", "warning",
+            ]
+            g_proc2 = subprocess.Popen(cmd2, cwd=str(REPO_ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rc2 = g_proc2.wait(timeout=5.0)
+            assert rc2 != 0, "Second uvicorn gateway should have failed closed due to ledger_already_locked"
+            g_proc2 = None
+
+            # First gateway continues serving cleanly
+            r = httpx.get(f"http://127.0.0.1:{gp1}/v1/audit/verify", headers=_h_opr(), timeout=5.0)
+            assert r.status_code == 200 and r.json()["ok"] is True
+        finally:
+            _stop_proc(g_proc2)
+            _stop_proc(g_proc1)
+            _stop_proc(h_proc)

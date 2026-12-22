@@ -170,7 +170,8 @@ def create_app(env=None, *, transport=None):
         else:
             if tools:
                 app.state.actions = ActionLedger(str(root / "actions.db"), require_budget=required == "yes",
-                                                 require_intent=intent_required == "yes")
+                                                 require_intent=intent_required == "yes",
+                                                 lock=env.get("FB_EXCLUSIVE_LOCK") == "yes")
             try:
                 if key:
                     app.state.ledger = Ledger(str(root / "refunds.db"), unresolved_limit=unresolved_limit, burst_limit=burst_limit)

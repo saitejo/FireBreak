@@ -1,5 +1,6 @@
 """Transactional, workspace-scoped authorization for bounded tool actions."""
 from contextlib import contextmanager
+import fcntl
 import hashlib
 import hmac
 import json
@@ -765,7 +766,7 @@ def _close_owned(pid, db):
 
 
 class ActionLedger:
-    def __init__(self, path, *, require_budget=False, require_intent=False, policy_signing_key=None):
+    def __init__(self, path, *, require_budget=False, require_intent=False, policy_signing_key=None, lock=False):
         self.require_budget = require_budget
         self.path = path
         self._pid = os.getpid()
@@ -774,9 +775,38 @@ class ActionLedger:
         self._writer = threading.Lock()
         self._writer_db = None
         self._finalizer = None
+        self._lock_fd = None
         self._policy_key = None
         self._key_ring = {}
         self._active_key_id = None
+        if lock:
+            lock_path = str(path) + ".lock"
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                os.close(fd)
+                raise sqlite3.OperationalError("ledger_already_locked") from exc
+            except BaseException:
+                os.close(fd)
+                raise
+            self._lock_fd = fd
+        try:
+            self._init_db(require_intent=require_intent, policy_signing_key=policy_signing_key)
+        except BaseException:
+            self._release_lock()
+            raise
+
+    def _release_lock(self):
+        fd = self._lock_fd
+        if fd is not None:
+            self._lock_fd = None
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+    def _init_db(self, *, require_intent=False, policy_signing_key=None):
         with self._connection() as db:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
@@ -863,6 +893,7 @@ class ActionLedger:
         with self._writer:
             self._closed = True
             self._discard_writer()
+            self._release_lock()
 
     @contextmanager
     def _connection(self, timeout=WRITER_WAIT_SECONDS):

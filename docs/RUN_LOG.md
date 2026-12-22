@@ -21,15 +21,14 @@
 | `5068d73` | **A28** live Pohlhausen BL-CBF, Kelly-GRAPA auto-bet, Shannon bit-budget, native `/mcp` proxy, preflight CLI, threat model | 473 passed (0 warnings) | `docs/a28-{a27,a28,contention,startup,writer-fencing}.json`, `backend/mcp_proxy.py`, `backend/preflight.py`, `examples/support_agent_pilot.py`, `docs/THREAT_MODEL.md` |
 | `c97ff79` | **A29** hash-chained audit log, kinetic proofreading, spectral R0, live `/mcp` replay, 750-op fuzzer, real-TCP `SIGKILL` E2E, Chrome E2E | 495 passed (0 warnings) | `docs/a29-*.json`, `docs/agentdojo-mcp-replay.json`, `docs/prod-soak.json`, `paper/figures/fig{1,2}.svg`, `docs/PEER_REVIEW_REDTEAM.md` (Round 3: `8.5/10` Strong Accept) |
 
-## Wave 7 (`A30`) — Completed & Verified (Paused Before Wave 8 Per User Request)
-- **Implemented & Verified:**
-  - `backend/actions.py`, `backend/gateway.py`, `sdk/actions.py`: signing-key rotation (`FB_POLICY_SIGNING_KEYS` / `policy_rules.key_id`), SOC2 tamper-evident export (`GET /v1/audit/export`, always verifying from `GENESIS`), HMAC-signed incremental audit checkpointing (`action_audit_checkpoints`), and `a30_fence` writer fencing.
-  - `backend/tests/test_a30_security.py`: 4/4 passed (0 warnings).
-  - `experiments/prod_soak_test.py` → `docs/prod-soak-writes.json`: **TRUE 200-write real-TCP concurrent soak** (`200/200` OK, `200` exact real handler POSTs, `0` dupes/lost, `used_write_budget: 200`, `351.90 req/s`, `p50=54.333 ms`, `p95=69.595 ms`, `p99=74.106 ms`, `audit_entries: 601`, `audit_verify_ok: true`).
-  - `docs/a30-{contention,startup,writer-fencing}.json`: **12/12 `a30_fence`**; **128-child reopen `9.117 → 3.406 ms` (`−62.6%`, `2.68×` faster!)**; 100k reopen `72.551 → 70.225 ms` (`−3.2%`), 100k res med `0.703 → 0.684 ms` (`−2.7%`), p95 `0.901 → 0.835 ms` (`−7.4%`). Honest small-history regression: 100-op reopen `1.647 → 2.243 ms` (+36.2%) and 2-child reopen `1.902 → 2.407 ms` (+26.6%).
-  - `paper/generate_figures.py` + `paper/figures/`: all 4 vector SVGs (`fig1_blasius_pohlhausen.svg`, `fig2_carl_salami_fatigue.svg`, `fig3_spectral_r0_outbreaks.svg`, `fig4_mcp_replay.svg`) generated & linked in `paper/SEAL_paper.md`.
-  - `paper/SEAL_paper.md`: folded `docs/prod-soak-writes.json` into §6.8.
-- **Full Wave 7 suite:** `495` + `4` (`test_a30_security.py`) = **`499` passed, `0` warnings**.
+## Wave 7 (`A30`) — Committed (`4819699`)
+- Signing-key rotation (`FB_POLICY_SIGNING_KEYS` / `policy_rules.key_id`), SOC2 export (`GET /v1/audit/export`), HMAC-signed audit checkpointing (`action_audit_checkpoints`), `a30_fence` (`12/12`), **128-child reopen `9.117 → 3.406 ms` (`−62.6%`, `2.68×` faster)**, 100k res p95 `0.901 → 0.835 ms`, **200-write real-TCP soak** (`docs/prod-soak-writes.json`: `200/200` OK, `200` exact handler POSTs, `351.90 req/s`, `p50=54.333 ms`, `p95=69.595 ms`, `p99=74.106 ms`, `audit_entries: 601`), all 4 vector SVGs (`fig1`–`fig4`).
+
+## Wave 8 (`A31`) — Completed & Verified
+- `backend/actions.py`, `backend/gateway.py`: opt-in exclusive non-blocking POSIX `flock` single-writer lease (`FB_EXCLUSIVE_LOCK=yes`, fails closed with `ledger_already_locked`, idempotent `close()`).
+- `backend/tests/test_a31_lease.py`: 3/3 passed (blocks second locked instance, releases on close, idempotent close).
+- `backend/tests/test_production_e2e.py`: **`10 passed in 11.16s`** (added graceful `SIGTERM` drain, real handler HTTP `500` & malformed-JSON hold with 0 auto-retries, and two-`uvicorn` `FB_EXCLUSIVE_LOCK=yes` conflict check).
+- Full Wave 8 suite: **`505 passed in 37.31s` (0 warnings)**!
 
 ## Active Swarm Workers (all `gemini-helium-low`, coordinator `gemini-helium-medium`)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)
