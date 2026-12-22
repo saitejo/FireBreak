@@ -66,3 +66,25 @@ PYTHONPATH=.venv/bench-a16 .venv/bin/python experiments/budget_scaling.py --seed
 ```
 
 For paired traces that import the experiments package, extract the chosen backend plus a copy of the candidate's experiments directory into one scratch tree. Run Python from that tree with the project's virtual environment. Do not use the current directory's backend by mistake. Check `backend.gateway.__file__` before measurement.
+
+## Delegated workflows and mixed writers
+
+Run against a local checkout with history. The migration harness imports archived source from this branch, so only supply trusted snapshots. It creates private temporary SQLite files. No real provider is involved.
+
+```sh
+mkdir -p .venv/bench-a17 .venv/bench-a18
+git archive dbd3312 backend | tar -x -C .venv/bench-a17
+git archive 3e64ddc backend | tar -x -C .venv/bench-a18
+for version in .venv/bench-a17 .venv/bench-a18 .; do
+  PYTHONPATH="$version:." .venv/bin/python experiments/delegation.py
+  PYTHONPATH="$version:." .venv/bin/python experiments/delegation_scaling.py --sizes 2 128 --repetitions 3 --seed 42
+done
+.venv/bin/python -m experiments.delegation_migration .venv/bench-a17
+for candidate in .venv/bench-a18 .; do
+  for prior in .venv/bench-a17 .venv/bench-a18; do
+    PYTHONPATH="$candidate:." .venv/bin/python experiments/writer_upgrade.py "$prior"
+  done
+done
+```
+
+The A17 reference treats the two children as independent runs. In A18 and A19 they are linked at creation. All three receive the same action arguments and local caps. The later mixed-writer study counts ledger reservations, grant issues and approvals. It does not attempt remote effects.

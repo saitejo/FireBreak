@@ -154,6 +154,19 @@ _FAMILY = """SELECT ? UNION ALL SELECT run_id FROM action_budgets
              WHERE workspace=? AND parent_run_id=?"""
 
 
+def _install_writer_fence(db):
+    """Old binaries omit writer_epoch. Keep the column nullable for historical rows only."""
+    for table in ("action_operations", "action_events"):
+        if "writer_epoch" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN writer_epoch INTEGER")
+        # A17/A18 refresh the totals trigger at startup. These guards use separate names.
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.writer_epoch IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
+
+
 class ActionLedger:
     def __init__(self, path, *, require_budget=False):
         self.require_budget = require_budget
@@ -208,6 +221,7 @@ class ActionLedger:
                     raise sqlite3.DatabaseError("inconsistent action ledger")
                 _verify_totals(db)
                 _install_delegation(db)
+                _install_writer_fence(db)
                 db.commit()
             except BaseException:
                 db.rollback()
@@ -226,7 +240,7 @@ class ActionLedger:
     @staticmethod
     def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch) VALUES(?,?,?,?,?,?,?,?,1)",
             (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id),
         )
 
@@ -486,7 +500,7 @@ class ActionLedger:
                         raise Denied("private_run")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch) VALUES(?,?,?,?,?,?,?,?,?,?,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"]),
             )
             db.execute(

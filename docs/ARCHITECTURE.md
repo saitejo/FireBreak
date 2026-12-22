@@ -49,6 +49,27 @@ A new private reservation increments E and invalidates all earlier reviews in th
 
 This orders admissions. It cannot establish a semantic information-flow proof over an agent's memory. A write to an externally visible ticket must be classified as external. An agent able to transfer private context to a new, unrelated run is outside the guarantee. See the [independent policy comparison](DIFFERENTIAL.md), [review capacity simulation](REVIEW_QUEUE.md) and [pilot assessment](PILOT.md).
 
+## Delegated runs and shared authority
+
+A trusted issuer can partition a workflow into a root and up to 128 child runs. The issuer declares `parent_run_id` when it creates each child budget. A child cannot be attached later, move to a different root, add descendants or claim a larger cap than its parent. Both the budget and its creation event retain the declared parent. Independent roots keep their own context. The gateway has no way to recognize a hidden transfer to an unlinked agent.
+
+For a root p let F(p) consist of p and every child, including stopped children. Let L be the local usage of a run as defined by U above, and let E count local private reservations. With one grant g targeting a member r, the additional rules are
+
+```text
+family_usage[p,e] = Σ L[r,e] for r ∈ F(p)
+family_generation[p] = Σ E(r) for r ∈ F(p)
+family_usage[p,e(g)] + c(g) ≤ B[p,e(g)]
+if r ≠ p, L[r,e(g)] + c(g) ≤ B[r,e(g)]
+```
+
+A child's cap is an upper bound, with no guaranteed allocation. Suppose two children each have a cap of three and the parent has five. If the first uses three, at most two remain for the second and the parent together. A sibling can consume the available headroom first. The root's operator view reports inclusive usage. The child's view reports local usage. A child can show remaining local units even when its family has no capacity left.
+
+In one serialized transaction, only one L changes. The two checks preserve both the changed local bound and the one affected family bound. Linking an empty child contributes zero. Stops leave usage and history in place. Therefore the family bound follows by the same induction as the local bound. No upper bound on the number of distinct roots follows. Selecting correct roots is part of the issuer's policy.
+
+The approval cursor uses the family generation and the exact grant's consumed call count. A private read in any sibling invalidates every earlier unconsumed family approval. New children inherit history immediately. An unrelated sibling send may consequently need unnecessary review. A parent stop blocks child grants, reviews, fresh admissions and new links. A child stop leaves the rest of the family live. Receipt lookup and exact replay remain available.
+
+The operation log remains the accounting source. Summing indexed per-run counters requires at most 129 run lookups per family check, even after a long run. Startup independently compares local aggregates and checks family caps and links. A19 also rejects operation or audit inserts missing the current writer epoch. This prevents the tested legacy writers from silently bypassing a rule they do not understand. The mechanism relies on atomic transactions, controlled binary versions and a trusted database. Follow the [offline upgrade procedure](../deploy/README.md). [Paired experiments](../ARCHITECTURE_COMPARISONS.md) record the costs and negative results.
+
 ## Deployment boundary
 
 Use one workspace on one durable volume and one worker. Keep issuer, operator, agent and handler credentials separate. Deny agent egress to alternate routes. Persist the issuer's canonical arguments privately for review and reconciliation. The ledger contains business identifiers and digests that can disclose low-entropy inputs to a reader. Isolate and encrypt storage and backups. Preserve versioned receipt endpoints until outstanding operations drain.

@@ -31,10 +31,12 @@ def seed(path, count, samples):
     # defaults are exercised. Historical operations are completed.
     with sqlite3.connect(path) as db:
         db.execute("BEGIN IMMEDIATE")
+        epoch = any(row[1] == "writer_epoch" for row in db.execute("PRAGMA table_info(action_operations)"))
+        column, value = (",writer_epoch", ",1") if epoch else ("", "")
         db.executemany(
-            """INSERT INTO action_operations
-               (operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect)
-               VALUES(?,?,?,?,?,?,?,?,?)""",
+            f"""INSERT INTO action_operations
+               (operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect{column})
+               VALUES(?,?,?,?,?,?,?,?,?{value})""",
             ((f"oldop{i}", "ws", "agent", "run", f"history{i // 1000}", f"oldreq{i}", "completed", now,
               "private_read") for i in range(count)),
         )

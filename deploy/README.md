@@ -56,3 +56,13 @@ Before switching an existing hybrid installation to A12, stop admission and inve
 For new tool deployments set `FB_REQUIRE_RUN_BUDGET=yes`. Without it, legacy unbudgeted grants remain possible. Provision the four immutable caps through [the trusted issuer SDK](../docs/RUN_SDK.md) before issuance. Validate units independently and use the same unit within each effect. Legacy grants and reservations migrate as one unit each. Drain older batch workflows before changing a unit definition. Mandatory mode denies new admissions on existing unbudgeted runs. Existing receipt recovery is still available.
 
 Before enabling A16, take a consistent backup and allow startup time for the full ledger scan. Investigate any mismatch against issuer and handler records. Do not delete counters to clear an error. Moving to software that ignores weighted units or run limits can restore spent authority.
+
+### A19 deployment for delegated runs
+
+1. Disable new admissions and stop grant issuers. Wait for all active handlers to finish and account for pending and unknown operations. Shut down every gateway worker attached to the volume. Do not perform a rolling upgrade with a shared SQLite file.
+2. Take and verify a consistent backup. Test the migration on an isolated copy. Budget enough time for full-history checks under a SQLite write lock. A17 runs migrate to independent roots. Never relink a live run or transfer sensitive context to a new independent root.
+3. Start one A19 gateway on the upgraded volume. Configure mandatory budgets for new workflows. Confirm readiness, issuer identity, operator access, parent and child balances, privacy generation and unresolved operations before admitting traffic.
+4. Inventory old processes even when readiness succeeds. The writer epoch blocks older operation and audit inserts, but older binaries can still read state and may appear healthy. Reconcile any uncertain effects through a current worker. Revoking or stopping future work cannot recall a prior admission.
+5. Do not downgrade a migrated database. If recovery is necessary, disable admissions and preserve the latest ledger. Reconcile the period since backup with issuer and handler records before restoring authority. Restoring a stale snapshot can erase parent stops, reviews or charges.
+
+The new `parent_run_id` parameter establishes one immutable level of delegation, limited to 128 lifetime children per root. A child stop never returns its consumed capacity. Refer to the [issuer API](../docs/RUN_SDK.md) and [architecture](../docs/ARCHITECTURE.md) before choosing independent contexts.
