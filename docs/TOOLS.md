@@ -103,3 +103,7 @@ A11 adds operator-only `DELETE /v1/action-runs/{run_id}`. This permanently stops
 A12 requires a separate `FB_REFUND_AGENTS` identity map in hybrid deployments. Never share those identities, credentials or execution contexts with general tool agents. See [the upgrade procedure](../deploy/README.md). The two adapters have separate ledgers, separate snapshots and separate policy domains.
 
 A14–A17 add aggregate workflow caps, weighted grants, verified accounting totals and independent checks of explicit batch size. See [workflow budgets](RUN_SDK.md) before configuring `FB_REQUIRE_RUN_BUDGET=yes` and `unit_field`. The flat argument list must reflect the real effect of the handler.
+
+## Current boundary for compound effects
+
+A tool has one registered effect. A handler that both retrieves previously unseen private data and sends it elsewhere cannot be fully modeled by that single label. Split such work into an explicitly mediated private read and an exact external action under the same family, with independent operator review. Do not use a general handler to perform unlisted follow-up actions. For replacement grants, configure [business intents](INTENTS.md) using a stable issuer-owned identifier.
