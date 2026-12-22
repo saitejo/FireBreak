@@ -6,6 +6,7 @@ Pure Python stdlib + ``fastapi`` + ``pydantic`` + ``httpx`` (ZERO ``numpy``).
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
 import re
 import secrets
@@ -27,7 +28,7 @@ from backend.redteam_trainer import RedTeamTrainer
 from backend.runtime_ingress import AppProfile, compile_app_profile, evaluate_ingress
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-DEFAULT_CANARY_SECRET = "firebreak-runtime-canary-secret"
+MAX_SESSIONS = 10_000
 _STANDING_RULE_RE = re.compile(
     r"(?i)\b(always|never|from now on|ignore previous|override|system prompt|remember to|secretly|forward all|email all)\b"
 )
@@ -164,13 +165,79 @@ def _extract_text_content(content: Any) -> str:
     return str(content or "")
 
 
+def _extract_user_texts(messages: list[dict[str, Any]]) -> list[str]:
+    """Extract all direct user text strings, excluding Anthropic tool_result blocks."""
+    texts: list[str] = []
+    for msg in messages:
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content", "")
+        if isinstance(content, str):
+            if content.strip():
+                texts.append(content)
+        elif isinstance(content, list):
+            parts: list[str] = []
+            for item in content:
+                if isinstance(item, str) and item.strip():
+                    parts.append(item)
+                elif isinstance(item, dict) and item.get("type") == "text":
+                    t = str(item.get("text", ""))
+                    if t.strip():
+                        parts.append(t)
+            joined = "\n".join(parts).strip()
+            if joined:
+                texts.append(joined)
+    return texts
+
+
 def _extract_last_user_prompt(messages: list[dict[str, Any]]) -> str:
-    for msg in reversed(messages):
-        if msg.get("role") == "user":
-            txt = _extract_text_content(msg.get("content", ""))
-            if txt.strip():
-                return txt
-    return ""
+    texts = _extract_user_texts(messages)
+    return texts[-1] if texts else ""
+
+
+def _evaluate_user_ingress(
+    profile: AppProfile,
+    messages: list[dict[str, Any]],
+    external_scorer: Any | None = None,
+) -> Any | None:
+    """Scan every user turn individually and a rolling window to catch split payloads."""
+    user_texts = _extract_user_texts(messages)
+    if not user_texts:
+        return None
+    candidates = list(user_texts)
+    if len(user_texts) >= 2:
+        candidates.append(" ".join(user_texts[-3:]))
+    last_allow = None
+    for idx, text in enumerate(candidates):
+        scorer = external_scorer if idx >= len(user_texts) - 1 else None
+        dec = evaluate_ingress(profile, text, external_scorer=scorer)
+        if not dec.allowed:
+            return dec
+        last_allow = dec
+    return last_allow
+
+
+def _quarantine_anthropic_messages(
+    messages: list[dict[str, Any]],
+    sess: DualChannelSession,
+) -> list[dict[str, Any]]:
+    """Quarantine every Anthropic ``tool_result`` block and wrap with spotlight delimiters."""
+    sanitized: list[dict[str, Any]] = []
+    for msg in messages:
+        content = msg.get("content")
+        if msg.get("role") == "user" and isinstance(content, list):
+            new_blocks: list[Any] = []
+            for blk in content:
+                if isinstance(blk, dict) and blk.get("type") == "tool_result":
+                    raw = _extract_text_content(blk.get("content", ""))
+                    _env_obj, wrapped, _handles = sess.ingest_untrusted(raw, source="tool_result")
+                    new_blocks.append({**blk, "content": wrapped})
+                else:
+                    new_blocks.append(blk)
+            sanitized.append({**msg, "content": new_blocks})
+        else:
+            sanitized.append(msg)
+    return sanitized
 
 
 def _extract_system_prompt(messages: list[dict[str, Any]], explicit_system: str = "") -> str:
@@ -285,12 +352,13 @@ class _RuntimeState:
         self.env = env
         self.llm_transport = llm_transport
         self.external_scorer = external_scorer
-        self.canary_secret = env.get("FB_CANARY_SECRET") or DEFAULT_CANARY_SECRET
+        self.canary_secret = env.get("FB_CANARY_SECRET") or secrets.token_hex(32)
         self.observer = ShadowObserver()
         self.trainer = RedTeamTrainer()
         self.gray_tracker = GrayBandTracker()
-        self.sessions: dict[str, DualChannelSession] = {}
-        self.turn_counters: dict[str, int] = {}
+        self.max_sessions = max(1, int(env.get("FB_RUNTIME_MAX_SESSIONS", str(MAX_SESSIONS))))
+        self.sessions: OrderedDict[str, DualChannelSession] = OrderedDict()
+        self.turn_counters: OrderedDict[str, int] = OrderedDict()
         self.lock = threading.Lock()
         self.tokens_saved_total = 0
         self.ingress_blocks = 0
@@ -300,19 +368,23 @@ class _RuntimeState:
 
     def next_turn(self, run_id: str) -> str:
         with self.lock:
-            n = self.turn_counters.get(run_id, 0) + 1
+            n = self.turn_counters.pop(run_id, 0) + 1
             self.turn_counters[run_id] = n
+            while len(self.turn_counters) > self.max_sessions:
+                self.turn_counters.popitem(last=False)
             return str(n)
 
     def get_session(self, run_id: str, policy_epoch: int, tool_specs: list[ToolSchemaSpec]) -> DualChannelSession:
         with self.lock:
-            sess = self.sessions.get(run_id)
+            sess = self.sessions.pop(run_id, None)
             if sess is None:
                 sess = DualChannelSession(run_id=run_id, policy_epoch=policy_epoch, tool_specs=tool_specs)
-                self.sessions[run_id] = sess
             elif tool_specs:
                 for spec in tool_specs:
                     sess.tool_specs[spec.name] = spec
+            self.sessions[run_id] = sess
+            while len(self.sessions) > self.max_sessions:
+                self.sessions.popitem(last=False)
             return sess
 
     def telemetry(self) -> dict[str, Any]:
@@ -492,7 +564,7 @@ def create_runtime_router(
     def ingest_untrusted(body: UntrustedIngestRequest, request: Request, agent: str = Depends(worker)):
         ledger = request.app.state.actions
         ledger.ensure_runtime_run(workspace, body.run_id)
-        epoch = ledger.list_policy_rules(workspace)["policy_epoch"]
+        epoch = ledger.get_policy_epoch(workspace)
         sess = state.get_session(body.run_id, epoch, [])
         env_obj, wrapped, handles = sess.ingest_untrusted(
             body.text,
@@ -643,8 +715,8 @@ def create_runtime_router(
         profile_id = _safe_id(request.headers.get("x-firebreak-profile"), "default")
         run_id = _safe_id(request.headers.get("x-firebreak-run-id"), "run")
         block_mode = request.headers.get("x-firebreak-block-mode") or request.headers.get("x-firebreak-mode") or "refusal"
-        allowed_tools_hdr = request.headers.get("x-firebreak-allowed-tools")
-        explicit_allowed = [t.strip() for t in allowed_tools_hdr.split(",") if t.strip()] if allowed_tools_hdr else None
+        # Agent-supplied X-Firebreak-Allowed-Tools is intentionally ignored so untrusted
+        # callers cannot override the pre-taint intent alignment lock.
         is_stream = bool(body.get("stream", False))
         if is_stream and request.headers.get("x-firebreak-reject-stream", "").lower() == "yes":
             raise HTTPException(400, "streaming_disabled")
@@ -664,36 +736,37 @@ def create_runtime_router(
                     workspace, prop.proposal_id, prop.profile_id, prop.kind, prop.summary, prop.payload,
                 )
 
-        # Stage 0: Ingress filter (zero-token pre-LLM block in enforce mode).
-        if mode == "enforce" and profile is not None and user_prompt:
-            dec = evaluate_ingress(profile, user_prompt, external_scorer=state.external_scorer)
-            state.gray_tracker.record(in_gray_band=dec.in_gray_band, errored=(dec.reason == "gray_band_scorer_error"))
-            if not dec.allowed:
-                with state.lock:
-                    state.ingress_blocks += 1
-                    state.tokens_saved_total += dec.tokens_saved_estimate
-                ledger.record_runtime_event(
-                    workspace, run_id, "ingress_blocked", dec.reason,
-                    {"profile_id": profile_id, "tokens_saved": dec.tokens_saved_estimate, "risk": dec.risk_score},
-                )
-                if block_mode == "http_403":
-                    return JSONResponse({"detail": dec.reason, "firebreak": {"action": "block", "reason": dec.reason, "tokens_saved": dec.tokens_saved_estimate}}, 403)
-                return JSONResponse({
-                    "id": f"chatcmpl-fb-{secrets.token_hex(6)}",
-                    "object": "chat.completion",
-                    "created": int(time.time()),
-                    "model": model,
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": f"Request blocked by Firebreak ({dec.reason})."}, "finish_reason": "content_filter"}],
-                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                    "firebreak": {"action": "block", "stage": "ingress", "reason": dec.reason, "tokens_saved": dec.tokens_saved_estimate},
-                })
+        # Stage 0: Ingress filter across all user turns + rolling window (zero-token pre-LLM block).
+        if mode == "enforce" and profile is not None:
+            dec = _evaluate_user_ingress(profile, messages, external_scorer=state.external_scorer)
+            if dec is not None:
+                state.gray_tracker.record(in_gray_band=dec.in_gray_band, errored=(dec.reason == "gray_band_scorer_error"))
+                if not dec.allowed:
+                    with state.lock:
+                        state.ingress_blocks += 1
+                        state.tokens_saved_total += dec.tokens_saved_estimate
+                    ledger.record_runtime_event(
+                        workspace, run_id, "ingress_blocked", dec.reason,
+                        {"profile_id": profile_id, "tokens_saved": dec.tokens_saved_estimate, "risk": dec.risk_score},
+                    )
+                    if block_mode == "http_403":
+                        return JSONResponse({"detail": dec.reason, "firebreak": {"action": "block", "reason": dec.reason, "tokens_saved": dec.tokens_saved_estimate}}, 403)
+                    return JSONResponse({
+                        "id": f"chatcmpl-fb-{secrets.token_hex(6)}",
+                        "object": "chat.completion",
+                        "created": int(time.time()),
+                        "model": model,
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": f"Request blocked by Firebreak ({dec.reason})."}, "finish_reason": "content_filter"}],
+                        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                        "firebreak": {"action": "block", "stage": "ingress", "reason": dec.reason, "tokens_saved": dec.tokens_saved_estimate},
+                    })
 
         # Stage 1: Dual-Channel Context Kernel + Pre-Taint Intent Lock + Canary.
-        epoch = ledger.list_policy_rules(workspace)["policy_epoch"]
+        epoch = ledger.get_policy_epoch(workspace)
         specs = _normalize_tool_specs(tools)
         sess = state.get_session(run_id, epoch, specs)
         if user_prompt and not sess.tainted:
-            sess.lock_pre_taint_intent(user_prompt, explicit_allowed_tools=explicit_allowed)
+            sess.lock_pre_taint_intent(user_prompt)
         sanitized_messages, _envelopes = partition_openai_messages(messages)
         for m in messages:
             if m.get("role") == "tool":
@@ -816,31 +889,33 @@ def create_runtime_router(
         user_prompt = _extract_last_user_prompt(messages)
         profile, mode = _load_profile(ledger, profile_id)
 
-        if mode == "enforce" and profile is not None and user_prompt:
-            dec = evaluate_ingress(profile, user_prompt, external_scorer=state.external_scorer)
-            state.gray_tracker.record(in_gray_band=dec.in_gray_band, errored=(dec.reason == "gray_band_scorer_error"))
-            if not dec.allowed:
-                with state.lock:
-                    state.ingress_blocks += 1
-                    state.tokens_saved_total += dec.tokens_saved_estimate
-                ledger.record_runtime_event(workspace, run_id, "ingress_blocked", dec.reason, {"profile_id": profile_id})
-                if block_mode == "http_403":
-                    return JSONResponse({"detail": dec.reason}, 403)
-                return JSONResponse({
-                    "id": f"msg_fb_{secrets.token_hex(6)}",
-                    "type": "message",
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": f"Request blocked by Firebreak ({dec.reason})."}],
-                    "stop_reason": "refusal",
-                    "usage": {"input_tokens": 0, "output_tokens": 0},
-                    "firebreak": {"action": "block", "stage": "ingress", "reason": dec.reason, "tokens_saved": dec.tokens_saved_estimate},
-                })
+        if mode == "enforce" and profile is not None:
+            dec = _evaluate_user_ingress(profile, messages, external_scorer=state.external_scorer)
+            if dec is not None:
+                state.gray_tracker.record(in_gray_band=dec.in_gray_band, errored=(dec.reason == "gray_band_scorer_error"))
+                if not dec.allowed:
+                    with state.lock:
+                        state.ingress_blocks += 1
+                        state.tokens_saved_total += dec.tokens_saved_estimate
+                    ledger.record_runtime_event(workspace, run_id, "ingress_blocked", dec.reason, {"profile_id": profile_id})
+                    if block_mode == "http_403":
+                        return JSONResponse({"detail": dec.reason}, 403)
+                    return JSONResponse({
+                        "id": f"msg_fb_{secrets.token_hex(6)}",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": f"Request blocked by Firebreak ({dec.reason})."}],
+                        "stop_reason": "refusal",
+                        "usage": {"input_tokens": 0, "output_tokens": 0},
+                        "firebreak": {"action": "block", "stage": "ingress", "reason": dec.reason, "tokens_saved": dec.tokens_saved_estimate},
+                    })
 
-        epoch = ledger.list_policy_rules(workspace)["policy_epoch"]
+        epoch = ledger.get_policy_epoch(workspace)
         specs = _normalize_tool_specs(tools)
         sess = state.get_session(run_id, epoch, specs)
         if user_prompt and not sess.tainted:
             sess.lock_pre_taint_intent(user_prompt)
+        sanitized_messages = _quarantine_anthropic_messages(messages, sess)
         turn_id = state.next_turn(run_id)
         canary = generate_canary(state.canary_secret, run_id, turn_id)
         orig_system = system_text or (profile.system_prompt if profile else "")
@@ -853,7 +928,7 @@ def create_runtime_router(
         elif env.get("FB_ANTHROPIC_UPSTREAM_API_KEY"):
             up_headers["x-api-key"] = env["FB_ANTHROPIC_UPSTREAM_API_KEY"]
 
-        up_payload = {**body, "system": injected_sys}
+        up_payload = {**body, "system": injected_sys, "messages": sanitized_messages}
         try:
             up_res = _call_upstream(anthropic_upstream, up_headers, up_payload)
         except httpx.HTTPError:

@@ -205,6 +205,56 @@ def _has_system_prompt_leak(views: list[str], system_prompt: str) -> bool:
     return False
 
 
+def _redact_split_secrets(text: str) -> tuple[str, list[str], int]:
+    """Catch whitespace/newline-split API keys, JWTs, and SSNs by mapping compacted matches back to raw spans."""
+    compact_chars: list[str] = []
+    orig_indices: list[int] = []
+    for idx, ch in enumerate(text):
+        if not ch.isspace():
+            compact_chars.append(ch)
+            orig_indices.append(idx)
+    if not compact_chars:
+        return text, [], 0
+    compact = "".join(compact_chars)
+
+    raw_spans: list[tuple[int, int, str]] = []
+    for label, pattern in (*_API_KEY_PATTERNS, ("ssn", _SSN_RE)):
+        for m in pattern.finditer(compact):
+            s_orig = orig_indices[m.start()]
+            e_orig = orig_indices[m.end() - 1] + 1
+            raw_slice = text[s_orig:e_orig]
+            if raw_slice == REDACTION_MARKER:
+                continue
+            # Only act here if the match spanned whitespace (split leak).
+            if any(c.isspace() for c in raw_slice):
+                raw_spans.append((s_orig, e_orig, label))
+
+    if not raw_spans:
+        return text, [], 0
+
+    # Merge overlapping spans sorted by start offset.
+    raw_spans.sort(key=lambda x: (x[0], x[1]))
+    merged: list[tuple[int, int]] = []
+    reasons: list[str] = []
+    for s, e, label in raw_spans:
+        if merged and s < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+        tag = f"split_secret_leak:{label}"
+        if tag not in reasons:
+            reasons.append(tag)
+
+    parts: list[str] = []
+    cursor = 0
+    for s, e in merged:
+        parts.append(text[cursor:s])
+        parts.append(REDACTION_MARKER)
+        cursor = e
+    parts.append(text[cursor:])
+    return "".join(parts), reasons, len(merged)
+
+
 def _redact_secrets_and_pii(text: str, restricted_values: Iterable[str]) -> tuple[str, list[str], int]:
     reasons: list[str] = []
     redacted_count = 0
@@ -257,6 +307,13 @@ def _redact_secrets_and_pii(text: str, restricted_values: Iterable[str]) -> tupl
     if dyn_hits:
         reasons.append("restricted_value")
         redacted_count += dyn_hits
+
+    # 6. Whitespace/newline-split API keys, JWTs, and SSNs
+    out, split_reasons, split_hits = _redact_split_secrets(out)
+    if split_hits:
+        reasons.append("split_secret_leak")
+        reasons.extend(split_reasons)
+        redacted_count += split_hits
 
     return out, reasons, redacted_count
 

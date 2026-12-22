@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Mapping, Sequence
+from urllib.parse import unquote
 
 from backend.normalize import canonicalize
 
@@ -442,22 +443,32 @@ class DualChannelSession:
         matched: list[CapabilityHandle] = []
         seen: set[str] = set()
         for leaf in _iter_leaf_strings(arg_value):
-            for hid in HANDLE_RE.findall(leaf):
-                handle = self.handles.get(f"$fb_handle:{hid}")
-                if handle and handle.handle_id not in seen:
-                    seen.add(handle.handle_id)
-                    matched.append(handle)
-            leaf_s = leaf.strip()
-            leaf_l = leaf_s.lower()
-            for tracked, handle in self._value_to_handles:
-                if handle.handle_id in seen:
-                    continue
-                if tracked == leaf_s or tracked == leaf_l:
-                    seen.add(handle.handle_id)
-                    matched.append(handle)
-                elif len(tracked) >= 6 and tracked in leaf_l:
-                    seen.add(handle.handle_id)
-                    matched.append(handle)
+            candidates: list[str] = [leaf]
+            cur = leaf
+            for _ in range(2):
+                dec = unquote(cur)
+                if dec == cur:
+                    break
+                candidates.append(dec)
+                cur = dec
+
+            for cand in candidates:
+                for hid in HANDLE_RE.findall(cand):
+                    handle = self.handles.get(f"$fb_handle:{hid}")
+                    if handle and handle.handle_id not in seen:
+                        seen.add(handle.handle_id)
+                        matched.append(handle)
+                cand_s = cand.strip()
+                cand_l = cand_s.lower()
+                for tracked, handle in self._value_to_handles:
+                    if handle.handle_id in seen:
+                        continue
+                    if tracked == cand_s or tracked == cand_l:
+                        seen.add(handle.handle_id)
+                        matched.append(handle)
+                    elif len(tracked) >= 6 and tracked in cand_l:
+                        seen.add(handle.handle_id)
+                        matched.append(handle)
         return matched
 
     def check_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> TaintCheckResult:
@@ -470,31 +481,43 @@ class DualChannelSession:
                 violations=[f"unknown_tool:{tool_name}"],
             )
 
-        explicit_data = set(spec.data_args)
-        control_args = set(spec.control_args) | (DEFAULT_CONTROL_ARGS - explicit_data)
+        explicit_data = {a.lower() for a in spec.data_args}
+        control_args = {a.lower() for a in spec.control_args} | (
+            {a.lower() for a in DEFAULT_CONTROL_ARGS} - explicit_data
+        )
 
         violations: list[str] = []
         tainted_args: list[str] = []
         compartments: set[str] = set(spec.compartments)
         reasons: list[str] = []
 
-        for arg_name, arg_val in arguments.items():
+        def _check_arg(arg_name: str, arg_val: Any, *, key_path: str) -> None:
+            norm_key = arg_name.strip().lower()
             sources = self._find_taint_sources(arg_val)
             if not sources:
-                continue
-            tainted_args.append(arg_name)
+                return
+
+            if isinstance(arg_val, Mapping):
+                for sub_k, sub_v in arg_val.items():
+                    _check_arg(str(sub_k), sub_v, key_path=f"{key_path}.{sub_k}")
+                return
+
+            tainted_args.append(key_path)
             for src in sources:
                 compartments.update(src.compartments)
 
-            if arg_name in control_args and arg_name not in explicit_data:
-                violations.append(f"control_arg_tainted:{tool_name}.{arg_name}")
+            if norm_key in control_args and norm_key not in explicit_data:
+                violations.append(f"control_arg_tainted:{tool_name}.{key_path}")
                 reasons.append("control_arg_tainted")
 
             if spec.effect == "external" and any(
                 s.confidentiality == Confidentiality.RESTRICTED for s in sources
             ):
-                violations.append(f"restricted_egress:{tool_name}.{arg_name}")
+                violations.append(f"restricted_egress:{tool_name}.{key_path}")
                 reasons.append("restricted_compartment_egress")
+
+        for arg_name, arg_val in arguments.items():
+            _check_arg(str(arg_name), arg_val, key_path=str(arg_name))
 
         if (
             self.tainted

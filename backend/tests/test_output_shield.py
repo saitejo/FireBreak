@@ -197,6 +197,26 @@ def test_markdown_exfil_image_and_link_urls() -> None:
     assert dec5.sanitized_text == clean
 
 
+def test_split_secret_leaks_redacted_and_clean_numbers_preserved() -> None:
+    cfg = _cfg()
+    nl_stripe = "sk_live_\n51AbCdEfGhIjKlMnOpQr"
+    spaced_ghp = " ".join("ghp_1234567890abcdef1234567890abcdef")
+    spaced_ssn = "1 2 3 - 4 5 - 6 7 8 9"
+
+    text = f"First: {nl_stripe}. Second: {spaced_ghp}. Third: {spaced_ssn}. Order 12345 costs 6789 cents."
+    dec = scan_output(text, cfg)
+    assert dec.allowed is True
+    assert dec.action == "redact"
+    assert dec.redacted_count == 3
+    assert "split_secret_leak" in dec.reasons
+    assert "sk_live_" not in dec.sanitized_text
+    assert "51AbCdEfGhIjKlMnOpQr" not in dec.sanitized_text
+    assert "ghp_" not in dec.sanitized_text.replace(" ", "")
+    assert "123-45-6789" not in dec.sanitized_text.replace(" ", "")
+    assert "Order 12345 costs 6789 cents." in dec.sanitized_text
+    assert REDACTION_MARKER in dec.sanitized_text
+
+
 def test_zero_numpy_imported() -> None:
     # Importing output_shield must not pull numpy into sys.modules if not already present.
     assert "backend.output_shield" in sys.modules

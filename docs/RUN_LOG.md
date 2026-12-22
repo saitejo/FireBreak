@@ -71,7 +71,20 @@
 - **Verified Benchmarks (`numpy_loaded: false`):**
   - `docs/runtime-e2e-bench.json` (**`139/139 = 100.0%`**): food/support benign `20/20`, off-topic blocked at 0 tokens `23/23` (`1,028` tokens saved), coding assistant Python allowed `8/8`, obfuscated injections `42/42`, dual-channel `22/22`, output shield `24/24`, Red-Team self-play **PROMOTED** (`6` bypasses learned, `after_benign_fpr=0.0`), poisoned batch rejected (`0.375`).
   - `docs/runtime-adversarial-v2.json` (**`189` cases**): benign trigger words **`32/32` (`0.0%` FPR!)**, evasion injections across 11 encodings **`88/88 (100%)`**, dual-channel **`26/26 (100%)`**, output shield (incl. markdown exfil & raw SQL) **`15/15 (100%)`**, shadow auto-discovery **P=`1.0`/R=`1.0`**, Red-Team self-play **PROMOTED** (`4` bypasses learned, `after_benign_fpr=0.0`), poisoned batch rejected (`0.1667`). Honest off-topic drift: **`22/24 (91.7%, 1,017 tokens saved)`** (`eigenvalues`, `Bronze Age` landed in `gray_band_monitor` at `risk=0.66/0.68`).
-- **Full CI/CD Verification:** `ruff check` (0 errors), **`pytest -q` (`586 passed in 64.58s`)**, `eval_benchmark.py` (**PASS**), `verify_release.py` (**PASS**), `frontend` `oxlint` (0 warnings/0 errors) + Vite build (`146ms`), `backend.preflight` (`ok: true`, 0 failures).
+- **Wave 7–8 Security Audit, Real-TCP Soak, CLI & Hardening (`30abb66` → current `work_best`):**
+  - Independent red-team security audit caught **8 real findings** (4 HIGH, 3 MEDIUM, 1 LOW) — **all 8 fixed with regression tests**:
+    1. **HIGH** Anthropic `/v1/messages` now quarantines & ingests every `tool_result` block through `DualChannelSession.ingest_untrusted`.
+    2. **HIGH** Replaced hardcoded `DEFAULT_CANARY_SECRET` with per-process CSPRNG `secrets.token_hex(32)` when `FB_CANARY_SECRET` is unset.
+    3. **HIGH** Removed agent-supplied `X-Firebreak-Allowed-Tools` header override of `lock_pre_taint_intent`.
+    4. **HIGH** Scanned ALL `role == "user"` text messages individually + rolling 3-turn window across OpenAI & Anthropic routes (blocks Turn-1 injection + Turn-2 benign).
+    5. **MEDIUM** Added `_redact_split_secrets` in `backend/output_shield.py` catching newline-/whitespace-split API keys, JWTs, and SSNs while preserving clean numbers.
+    6. **MEDIUM** Made `DualChannelSession.check_tool_call` case-insensitive (`Recipient`/`RECIPIENT`), recursive over nested dicts, and bounded URL-decoding (`attacker%40evil.com`).
+    7. **MEDIUM** Bounded `_RuntimeState.sessions` & `turn_counters` with thread-safe `OrderedDict` LRU (`FB_RUNTIME_MAX_SESSIONS`, default `10_000`).
+    8. **LOW** Added lightweight `ActionLedger.get_policy_epoch(workspace) -> int`.
+  - Created `backend/runtime_cli.py` (`init-profile`, `check-prompt`, `redteam`, `verify-audit` via env-var token) + `backend/tests/test_runtime_cli.py`.
+  - Created `docs/PRODUCTION_CHECKLIST.md` + updated `README.md` with `GET /runtime-console` callout.
+  - **Real-TCP 100-Request Mixed HTTP/SSE Soak (`docs/runtime-proxy-soak.json`, real `uvicorn` OS subprocess + real loopback OpenAI upstream, `numpy_loaded: false`):** **`104.25 req/s`** (`0.959s`), `benign_ok 30/30`, `off_topic_blocked 25/25` (`0` upstream calls, `1,090` tokens saved), `indirect_injection 20/20` (`update_ticket` survived, `send_email` stripped, `0` hijacks), `sse_leak 15/15` (`0` secret/canary leaks), `memory_quarantined 10/10`, `audit_verify: ok: true` (`201` entries).
+- **Full CI/CD Verification:** `ruff check` (0 errors), **`pytest -q` (`591 passed in 66.37s`)**, `eval_benchmark.py` (**PASS**: agent hijacks `100% → 0%`, text attacks `34.2% → 2.0%`), `verify_release.py` (**PASS**), `frontend` `oxlint` (0 warnings/0 errors) + Vite build (`139ms`), `backend.preflight` (`ok: true`, 0 failures).
 
 ## Active Swarm Workers (`Gemini Neon (XHigh)` coordinator, `Gemini Helium (Medium)` workers)
 - `physics-lab` (running Wave 6 live-TCP & soak tests)

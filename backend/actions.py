@@ -1485,6 +1485,15 @@ class ActionLedger:
             result["claim_id"] = claim_id
             return result
 
+    def get_policy_epoch(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                return self._current_epoch(db, workspace)
+            finally:
+                db.rollback()
+
     def list_policy_rules(self, workspace):
         _id(workspace)
         with self._connection() as db:

@@ -49,7 +49,7 @@ anthropic_cfg = anthropic_dropin_config("http://127.0.0.1:8000", agent_token, pr
 # client = anthropic.Anthropic(**anthropic_cfg)
 ```
 
-Start the gateway with `FB_MODE=gateway FB_RUNTIME_OS=yes` (works standalone in shadow/enforce mode even before registering `FB_TOOLS`, or combined with registered tool handlers and `/mcp`).
+Start the gateway with `FB_MODE=gateway FB_RUNTIME_OS=yes` (works standalone in shadow/enforce mode even before registering `FB_TOOLS`, or combined with registered tool handlers and `/mcp`). When `frontend/dist` is built, the Runtime Operator Console is served directly at `GET /runtime-console` (legacy `GET /console` remains unchanged).
 
 ---
 
