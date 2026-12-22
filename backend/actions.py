@@ -87,6 +87,10 @@ class ActionLedger:
                 if "run_id" not in {r["name"] for r in db.execute("PRAGMA table_info(action_events)")}:
                     db.execute("ALTER TABLE action_events ADD COLUMN run_id TEXT")
                 columns = {r["name"] for r in db.execute("PRAGMA table_info(action_operations)")}
+                if "units" not in columns:
+                    db.execute("ALTER TABLE action_operations ADD COLUMN units INTEGER NOT NULL DEFAULT 1")
+                if "units_per_call" not in {r["name"] for r in db.execute("PRAGMA table_info(action_grants)")}:
+                    db.execute("ALTER TABLE action_grants ADD COLUMN units_per_call INTEGER NOT NULL DEFAULT 1")
                 if "effect" not in columns:
                     # Earlier versions didn't record effects. Treat previous calls as potentially private.
                     db.execute("ALTER TABLE action_operations ADD COLUMN effect TEXT NOT NULL DEFAULT 'legacy'")
@@ -94,14 +98,18 @@ class ActionLedger:
                 mismatch = db.execute("""
                     SELECT 1 FROM action_grants g
                     LEFT JOIN action_operations o ON o.workspace=g.workspace AND o.grant_id=g.grant_id
+                    LEFT JOIN action_budgets b ON b.workspace=g.workspace AND b.run_id=g.run_id
                     GROUP BY g.workspace,g.grant_id
                     HAVING g.used_calls != COUNT(o.operation_id) OR g.used_calls > g.max_calls
+                    OR typeof(g.units_per_call)!='integer' OR g.units_per_call NOT BETWEEN 1 AND 1000000
+                    OR (g.units_per_call!=1 AND b.run_id IS NULL)
                     LIMIT 1
                 """).fetchone()
                 orphan = db.execute("""
                     SELECT 1 FROM action_operations o
                     LEFT JOIN action_grants g ON o.workspace=g.workspace AND o.grant_id=g.grant_id
                     WHERE g.grant_id IS NULL OR o.agent != g.agent OR o.run_id != g.run_id
+                    OR o.units!=g.units_per_call OR typeof(o.units)!='integer'
                     OR o.effect NOT IN ('read','private_read','external','write','legacy')
                     LIMIT 1
                 """).fetchone()
@@ -112,10 +120,10 @@ class ActionLedger:
                       min(b.read,b.private_read,b.write,b.external)<0 OR
                       max(b.read,b.private_read,b.write,b.external)>1000000 OR
                       count(CASE WHEN o.effect='legacy' THEN 1 END)>0 OR
-                      count(CASE WHEN o.effect='read' THEN 1 END)>b.read OR
-                      count(CASE WHEN o.effect='private_read' THEN 1 END)>b.private_read OR
-                      count(CASE WHEN o.effect='write' THEN 1 END)>b.write OR
-                      count(CASE WHEN o.effect='external' THEN 1 END)>b.external
+                      sum(CASE WHEN o.effect='read' THEN o.units ELSE 0 END)>b.read OR
+                      sum(CASE WHEN o.effect='private_read' THEN o.units ELSE 0 END)>b.private_read OR
+                      sum(CASE WHEN o.effect='write' THEN o.units ELSE 0 END)>b.write OR
+                      sum(CASE WHEN o.effect='external' THEN o.units ELSE 0 END)>b.external
                     LIMIT 1
                 """).fetchone()
                 if mismatch or orphan or invalid:
@@ -174,18 +182,18 @@ class ActionLedger:
                          (workspace, run_id)).fetchone()
         return {effect: row[effect] for effect in EFFECTS} if row else None
 
-    def _check_run(self, db, workspace, run_id, effect=None):
+    def _check_run(self, db, workspace, run_id, effect=None, units=1):
         self._require_running(db, workspace, run_id)
         limits = self._limits(db, workspace, run_id)
         if limits is None:
-            if self.require_budget:
+            if self.require_budget or units != 1:
                 raise Denied("budget_required")
             return
         if effect is not None:
-            used = db.execute("""SELECT count(*) FROM action_operations
+            used = db.execute("""SELECT coalesce(sum(units),0) FROM action_operations
                                  WHERE workspace=? AND run_id=? AND effect=?""",
                               (workspace, run_id, effect)).fetchone()[0]
-            if used >= limits[effect]:
+            if used + units > limits[effect]:
                 raise Denied("run_limit")
 
     def create_run(self, workspace, run_id, limits):
@@ -217,7 +225,7 @@ class ActionLedger:
             if limits is None:
                 raise Denied("budget_not_found")
             used = dict.fromkeys(EFFECTS, 0)
-            used.update(dict(db.execute("""SELECT effect, count(*) FROM action_operations
+            used.update(dict(db.execute("""SELECT effect, sum(units) FROM action_operations
                                            WHERE workspace=? AND run_id=? GROUP BY effect""", (workspace, run_id))))
             stopped = db.execute("SELECT stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
                                  (workspace, run_id)).fetchone()
@@ -235,7 +243,7 @@ class ActionLedger:
             return dict(db.execute("SELECT run_id, stopped_at FROM action_stops WHERE workspace=? AND run_id=?",
                                    (workspace, run_id)).fetchone())
 
-    def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls):
+    def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -243,13 +251,15 @@ class ActionLedger:
             _binding(binding)
             _positive(expires_at)
             _positive(max_calls)
-            self._check_run(db, workspace, run_id)
+            if _positive(units_per_call) > 1_000_000:
+                raise Denied("invalid_input")
+            self._check_run(db, workspace, run_id, units=units_per_call)
             row = db.execute(
                 "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
             ).fetchone()
             if row:
-                if tuple(row[k] for k in ("agent", "run_id", "tool", "binding", "expires_at", "max_calls")) != (
-                    agent, run_id, tool, binding, expires_at, max_calls
+                if tuple(row[k] for k in ("agent", "run_id", "tool", "binding", "expires_at", "max_calls", "units_per_call")) != (
+                    agent, run_id, tool, binding, expires_at, max_calls, units_per_call
                 ):
                     raise Denied("grant_conflict")
                 return self._public_grant(row)
@@ -257,8 +267,8 @@ class ActionLedger:
             if expires_at <= now:
                 raise Denied("grant_expired")
             db.execute(
-                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now),
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now, units_per_call),
             )
             self._event(db, workspace, "grant_issued", grant_id=grant_id)
             return self._public_grant(db.execute(
@@ -337,7 +347,7 @@ class ActionLedger:
                 raise Denied("call_limit")
             if effect not in EFFECTS:
                 raise Denied("invalid_input")
-            self._check_run(db, workspace, run_id, effect)
+            self._check_run(db, workspace, run_id, effect, grant["units_per_call"])
             if effect in ("write", "external") and db.execute(
                 """SELECT 1 FROM action_operations WHERE workspace=? AND grant_id=?
                    AND status IN ('pending','unknown') LIMIT 1""", (workspace, grant_id)
@@ -354,8 +364,8 @@ class ActionLedger:
                         raise Denied("private_run")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect) VALUES(?,?,?,?,?,?,?,?,?)",
-                (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect),
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"]),
             )
             db.execute(
                 "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",

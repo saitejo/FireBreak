@@ -32,3 +32,20 @@ The client posts `{"run_id": ..., "limits": {...}}` to `/v1/action-runs` and req
 With the operator credential, `GET /v1/action-runs/{run_id}` returns the run ID, limits, used counters and `stopped_at`. Inspect the counters and outstanding operations before deciding whether to stop the run. `DELETE /v1/action-runs/{run_id}` stops future fresh admissions for the run. It does not cancel actions already dispatched. Receipt reconciliation remains a separate operator workflow.
 
 The agent continues to use `ActionAgentClient.execute` with its own token and the original request ID. Never send issuer or operator credentials to the model. A shared budget does not replace exact-argument grants, private-run approval, or provider idempotency.
+
+## Weighted grants
+
+The issuer can set `units_per_call` on `issue`. It defaults to one and accepts integers from 1 through 1,000,000. The default keeps the existing wire format. For a weighted grant, the client sends the value and verifies that the gateway returns the same value.
+
+```python
+grant = issuer.issue(
+    grant_id=approved_grant_id, agent="support", run_id=run["run_id"],
+    tool="records.read", arguments={"record_ids": approved_record_ids},
+    expires_at=approved_expiry, max_calls=1,
+    units_per_call=len(approved_record_ids),
+)
+```
+
+The trusted issuer must derive units from validated arguments and the effect's measurement policy. Units might represent recipients, records or items. Do not accept a model's asserted cost. Define consistent units for each effect and reject empty or oversized batches. The agent cannot set the cost at execution time.
+
+The operator's run view reports gross units used by effect. A fresh reservation consumes the grant's fixed units, including when the outcome is pending or unknown. Replay and reconciliation do not refund units. The call-count limit remains independent of the shared unit budget. Incorrect unit attribution can understate actual exposure.

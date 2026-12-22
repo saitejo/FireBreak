@@ -63,3 +63,55 @@ def test_no_redirect_or_retry():
             issuer.create_run("run1", LIMITS)
     assert len(calls) == 1
     assert TOKEN not in str(exc.value)
+
+
+def test_weighted_grant_and_default_wire_format():
+    import time
+
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        return httpx.Response(200, json={k: v for k, v in body.items() if k != "arguments"})
+
+    common = dict(grant_id="g1", agent="support", run_id="run1", tool="records.read",
+                  arguments={"records": ["a", "b"]}, expires_at=int(time.time()) + 300, max_calls=1)
+    with ActionIssuerClient("https://gateway.example", TOKEN, transport=httpx.MockTransport(handler)) as issuer:
+        plain = issuer.issue(**common)
+        weighted = issuer.issue(**common, units_per_call=2)
+        issuer.issue(**common, units_per_call=1)
+    assert "units_per_call" not in calls[0] and "units_per_call" not in calls[2]
+    assert "units_per_call" not in plain
+    assert calls[1]["units_per_call"] == weighted["units_per_call"] == 2
+
+
+@pytest.mark.parametrize("units", [True, False, 0, -1, 1_000_001, 1.5, "2"])
+def test_invalid_weight_not_sent(units):
+    import time
+
+    def handler(request):
+        raise AssertionError("unexpected request")
+
+    with ActionIssuerClient("https://gateway.example", TOKEN, transport=httpx.MockTransport(handler)) as issuer:
+        with pytest.raises(ValueError):
+            issuer.issue(grant_id="g", agent="a", run_id="r", tool="records.read", arguments={},
+                         expires_at=int(time.time()) + 300, max_calls=1, units_per_call=units)
+
+
+@pytest.mark.parametrize("returned", [None, True, 1, 3, "2"])
+def test_weighted_grant_requires_exact_response(returned):
+    import time
+
+    def handler(request):
+        body = {k: v for k, v in json.loads(request.content).items() if k != "arguments"}
+        if returned is None:
+            body.pop("units_per_call")
+        else:
+            body["units_per_call"] = returned
+        return httpx.Response(200, json=body)
+
+    with ActionIssuerClient("https://gateway.example", TOKEN, transport=httpx.MockTransport(handler)) as issuer:
+        with pytest.raises(GatewayError):
+            issuer.issue(grant_id="g", agent="a", run_id="r", tool="records.read", arguments={},
+                         expires_at=int(time.time()) + 300, max_calls=1, units_per_call=2)
