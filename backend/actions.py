@@ -1,5 +1,7 @@
 """Transactional, workspace-scoped authorization for bounded tool actions."""
 from contextlib import contextmanager
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -48,6 +50,37 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS action_policy (
  name TEXT PRIMARY KEY NOT NULL
 );
+CREATE TABLE IF NOT EXISTS action_policy_keys (
+ name TEXT PRIMARY KEY NOT NULL,
+ key_hex TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policy_epochs (
+ workspace TEXT PRIMARY KEY NOT NULL,
+ epoch INTEGER NOT NULL DEFAULT 1,
+ updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policy_rules (
+ workspace TEXT NOT NULL, rule_id TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('active','quarantined','revoked')),
+ policy_epoch INTEGER NOT NULL,
+ supersedes_rule_id TEXT, derived_from_rule_id TEXT,
+ incident_id TEXT NOT NULL, source_doc TEXT NOT NULL,
+ approver TEXT NOT NULL, session_id TEXT NOT NULL,
+ payload_json TEXT NOT NULL, signature TEXT NOT NULL,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace, rule_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_successor_per_rule
+ ON policy_rules(workspace, supersedes_rule_id) WHERE supersedes_rule_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS policy_incident_claims (
+ claim_id TEXT PRIMARY KEY,
+ workspace TEXT NOT NULL, rule_id TEXT NOT NULL,
+ incident_id TEXT NOT NULL, source_doc TEXT NOT NULL,
+ approver TEXT NOT NULL, session_id TEXT NOT NULL,
+ created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS policy_claims_incident
+ ON policy_incident_claims(workspace, incident_id);
 CREATE TABLE IF NOT EXISTS action_grants (
  workspace TEXT NOT NULL, grant_id TEXT NOT NULL, agent TEXT NOT NULL,
  run_id TEXT NOT NULL, tool TEXT NOT NULL, binding TEXT NOT NULL,
@@ -230,6 +263,14 @@ def _install_writer_fence(db):
                       BEGIN
                         SELECT RAISE(ABORT, 'obsolete_writer');
                       END""")
+        if "policy_fence" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN policy_fence INTEGER")
+        _ensure_trigger(db, f"policy_fence_{table}_v1",
+                        f"""CREATE TRIGGER policy_fence_{table}_v1 BEFORE INSERT ON {table}
+                      WHEN NEW.policy_fence IS NOT 1
+                      BEGIN
+                        SELECT RAISE(ABORT, 'obsolete_writer');
+                      END""")
         # A17/A18 refresh the totals trigger at startup. These guards use separate names.
         # Retain the guard name so A19's CREATE IF NOT EXISTS cannot replace the new policy.
         _ensure_trigger(db, f"fence_{table}_v1",
@@ -313,13 +354,66 @@ def _verify_budget_limits(db):
         raise sqlite3.DatabaseError("inconsistent action ledger")
 
 
+def _rule_signature(key_bytes, workspace, rule_id, supersedes_rule_id, derived_from_rule_id,
+                    incident_id, source_doc, approver, session_id, payload_json, created_at):
+    canonical = json.dumps(
+        [workspace, rule_id, supersedes_rule_id, derived_from_rule_id,
+         incident_id, source_doc, approver, session_id, payload_json, created_at],
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode()
+    return hmac.new(key_bytes, canonical, hashlib.sha256).hexdigest()
+
+
+def _install_policy_epochs(db, signing_key):
+    grant_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_grants)")}
+    if "policy_epoch" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN policy_epoch INTEGER NOT NULL DEFAULT 1")
+    if "rule_ids" not in grant_cols:
+        db.execute("ALTER TABLE action_grants ADD COLUMN rule_ids TEXT")
+    review_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_reviews)")}
+    if "policy_epoch" not in review_cols:
+        db.execute("ALTER TABLE action_reviews ADD COLUMN policy_epoch INTEGER NOT NULL DEFAULT 1")
+    event_cols = {r["name"] for r in db.execute("PRAGMA table_info(action_events)")}
+    if "policy_epoch" not in event_cols:
+        db.execute("ALTER TABLE action_events ADD COLUMN policy_epoch INTEGER")
+    if "rule_ids" not in event_cols:
+        db.execute("ALTER TABLE action_events ADD COLUMN rule_ids TEXT")
+    if "gate_decision" not in event_cols:
+        db.execute("ALTER TABLE action_events ADD COLUMN gate_decision TEXT")
+    # Fail-closed startup verification of epochs and rule signatures/lineage.
+    bad_epoch = db.execute("SELECT 1 FROM policy_epochs WHERE typeof(epoch)!='integer' OR epoch<1 LIMIT 1").fetchone()
+    if bad_epoch:
+        raise sqlite3.DatabaseError("inconsistent policy epoch")
+    rules = db.execute("SELECT * FROM policy_rules").fetchall()
+    by_key = {}
+    for row in rules:
+        expected = _rule_signature(
+            signing_key, row["workspace"], row["rule_id"],
+            row["supersedes_rule_id"], row["derived_from_rule_id"],
+            row["incident_id"], row["source_doc"], row["approver"],
+            row["session_id"], row["payload_json"], row["created_at"],
+        )
+        if not hmac.compare_digest(expected, row["signature"]):
+            raise sqlite3.DatabaseError("tampered policy rule signature")
+        by_key[(row["workspace"], row["rule_id"])] = row
+    for (ws, rid), row in by_key.items():
+        for link in ("supersedes_rule_id", "derived_from_rule_id"):
+            seen = {rid}
+            cur = row[link]
+            while cur is not None:
+                if cur in seen or (ws, cur) not in by_key:
+                    raise sqlite3.DatabaseError("inconsistent policy rule lineage")
+                seen.add(cur)
+                cur = by_key[(ws, cur)][link]
+
+
 def _close_owned(pid, db):
     if os.getpid() == pid:
         db.close()
 
 
 class ActionLedger:
-    def __init__(self, path, *, require_budget=False, require_intent=False):
+    def __init__(self, path, *, require_budget=False, require_intent=False, policy_signing_key=None):
         self.require_budget = require_budget
         self.path = path
         self._pid = os.getpid()
@@ -328,10 +422,23 @@ class ActionLedger:
         self._writer = threading.Lock()
         self._writer_db = None
         self._finalizer = None
+        self._policy_key = None
         with self._connection() as db:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             try:
+                if policy_signing_key is not None:
+                    raw_key = policy_signing_key if isinstance(policy_signing_key, bytes) else policy_signing_key.encode()
+                elif os.environ.get("FB_POLICY_SIGNING_KEY"):
+                    raw_key = os.environ["FB_POLICY_SIGNING_KEY"].encode()
+                else:
+                    existing_key = db.execute("SELECT key_hex FROM action_policy_keys WHERE name='default'").fetchone()
+                    if existing_key:
+                        raw_key = bytes.fromhex(existing_key[0])
+                    else:
+                        raw_key = secrets.token_bytes(32)
+                        db.execute("INSERT INTO action_policy_keys VALUES('default', ?)", (raw_key.hex(),))
+                self._policy_key = raw_key
                 if "run_id" not in {r["name"] for r in db.execute("PRAGMA table_info(action_events)")}:
                     db.execute("ALTER TABLE action_events ADD COLUMN run_id TEXT")
                 columns = {r["name"] for r in db.execute("PRAGMA table_info(action_operations)")}
@@ -352,6 +459,7 @@ class ActionLedger:
                 _verify_totals(db)
                 _verify_budget_limits(db)
                 _install_delegation(db)
+                _install_policy_epochs(db, self._policy_key)
                 _install_writer_fence(db)
                 if require_intent:
                     db.execute("INSERT OR IGNORE INTO action_policy VALUES('require_intent')")
@@ -418,10 +526,12 @@ class ActionLedger:
         return db
 
     @staticmethod
-    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None):
+    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None,
+               policy_epoch=None, rule_ids=None, gate_decision=None):
         db.execute(
-            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch) VALUES(?,?,?,?,?,?,?,?,?,1)",
-            (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH),
+            "INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id,writer_epoch,effect_epoch,policy_fence,policy_epoch,rule_ids,gate_decision) VALUES(?,?,?,?,?,?,?,?,?,1,1,?,?,?)",
+            (workspace, event, reason, grant_id, operation_id, int(time.time()), run_id, parent_run_id, WRITER_EPOCH,
+             policy_epoch, rule_ids, gate_decision),
         )
 
     @contextmanager
@@ -596,8 +706,173 @@ class ActionLedger:
         ).fetchone():
             raise Denied("intent_consumed")
 
+    @staticmethod
+    def _current_epoch(db, workspace):
+        row = db.execute("SELECT epoch FROM policy_epochs WHERE workspace=?", (workspace,)).fetchone()
+        return row[0] if row else 1
+
+    @classmethod
+    def _bump_epoch(cls, db, workspace):
+        now = int(time.time())
+        current = cls._current_epoch(db, workspace)
+        new_epoch = current + 1
+        db.execute(
+            """INSERT INTO policy_epochs(workspace,epoch,updated_at) VALUES(?,?,?)
+               ON CONFLICT(workspace) DO UPDATE SET epoch=?, updated_at=?""",
+            (workspace, new_epoch, now, new_epoch, now),
+        )
+        return new_epoch
+
+    def _verify_rule_signature(self, row):
+        expected = _rule_signature(
+            self._policy_key, row["workspace"], row["rule_id"],
+            row["supersedes_rule_id"], row["derived_from_rule_id"],
+            row["incident_id"], row["source_doc"], row["approver"],
+            row["session_id"], row["payload_json"], row["created_at"],
+        )
+        if not hmac.compare_digest(expected, row["signature"]):
+            raise Denied("rule_tampered")
+
+    def _check_rule_chain(self, db, workspace, rule_id):
+        seen = set()
+        current = rule_id
+        while current is not None:
+            if current in seen:
+                raise Denied("rule_tampered")
+            seen.add(current)
+            row = db.execute(
+                "SELECT * FROM policy_rules WHERE workspace=? AND rule_id=?", (workspace, current)
+            ).fetchone()
+            if not row:
+                raise Denied("rule_not_found")
+            self._verify_rule_signature(row)
+            if row["status"] == "quarantined":
+                raise Denied("rule_quarantined")
+            if row["status"] == "revoked":
+                raise Denied("rule_revoked")
+            successor = db.execute(
+                "SELECT 1 FROM policy_rules WHERE workspace=? AND supersedes_rule_id=? LIMIT 1",
+                (workspace, current),
+            ).fetchone()
+            if successor is not None:
+                raise Denied("rule_superseded")
+            current = row["derived_from_rule_id"]
+
+    def create_policy_rule(self, workspace, rule_id, incident_id, source_doc, approver, session_id,
+                           payload, supersedes_rule_id=None, derived_from_rule_id=None):
+        with self._transaction(workspace, "policy_rule_create") as db:
+            _id(rule_id)
+            _id(incident_id)
+            _id(approver)
+            _id(session_id)
+            if type(source_doc) is not str or not source_doc.strip() or len(source_doc) > 256:
+                raise Denied("invalid_input")
+            if type(payload) is not dict:
+                raise Denied("invalid_input")
+            if db.execute("SELECT 1 FROM policy_rules WHERE workspace=? AND rule_id=?",
+                          (workspace, rule_id)).fetchone():
+                raise Denied("rule_exists")
+            if supersedes_rule_id is not None:
+                _id(supersedes_rule_id)
+                if supersedes_rule_id == rule_id:
+                    raise Denied("invalid_rule_lineage")
+                sup = db.execute("SELECT * FROM policy_rules WHERE workspace=? AND rule_id=?",
+                                 (workspace, supersedes_rule_id)).fetchone()
+                if not sup:
+                    raise Denied("rule_not_found")
+                self._verify_rule_signature(sup)
+                if db.execute("SELECT 1 FROM policy_rules WHERE workspace=? AND supersedes_rule_id=?",
+                              (workspace, supersedes_rule_id)).fetchone():
+                    raise Denied("rule_already_superseded")
+            if derived_from_rule_id is not None:
+                _id(derived_from_rule_id)
+                if derived_from_rule_id == rule_id:
+                    raise Denied("invalid_rule_lineage")
+                self._check_rule_chain(db, workspace, derived_from_rule_id)
+            epoch = self._bump_epoch(db, workspace) if supersedes_rule_id is not None else self._current_epoch(db, workspace)
+            now = int(time.time())
+            payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            sig = _rule_signature(
+                self._policy_key, workspace, rule_id, supersedes_rule_id, derived_from_rule_id,
+                incident_id, source_doc, approver, session_id, payload_json, now,
+            )
+            db.execute(
+                """INSERT INTO policy_rules(workspace,rule_id,status,policy_epoch,supersedes_rule_id,derived_from_rule_id,
+                   incident_id,source_doc,approver,session_id,payload_json,signature,created_at)
+                   VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?)""",
+                (workspace, rule_id, epoch, supersedes_rule_id, derived_from_rule_id,
+                 incident_id, source_doc, approver, session_id, payload_json, sig, now),
+            )
+            claim_id = secrets.token_hex(16)
+            db.execute(
+                """INSERT INTO policy_incident_claims(claim_id,workspace,rule_id,incident_id,source_doc,approver,session_id,created_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (claim_id, workspace, rule_id, incident_id, source_doc, approver, session_id, now),
+            )
+            self._event(db, workspace, "policy_rule_created", policy_epoch=epoch,
+                        rule_ids=json.dumps([rule_id]), gate_decision="created")
+            result = dict(db.execute("SELECT * FROM policy_rules WHERE workspace=? AND rule_id=?",
+                                     (workspace, rule_id)).fetchone())
+            result["claim_id"] = claim_id
+            return result
+
+    def list_policy_rules(self, workspace):
+        _id(workspace)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            try:
+                epoch = self._current_epoch(db, workspace)
+                rules = []
+                for row in db.execute("SELECT * FROM policy_rules WHERE workspace=? ORDER BY created_at, rule_id",
+                                      (workspace,)):
+                    self._verify_rule_signature(row)
+                    rules.append(dict(row))
+                claims = [dict(row) for row in db.execute(
+                    "SELECT * FROM policy_incident_claims WHERE workspace=? ORDER BY created_at, claim_id",
+                    (workspace,),
+                )]
+                return {"workspace": workspace, "policy_epoch": epoch, "rules": rules, "claims": claims}
+            finally:
+                db.rollback()
+
+    def quarantine_policy_rule(self, workspace, rule_id):
+        with self._transaction(workspace, "policy_rule_quarantine") as db:
+            _id(rule_id)
+            row = db.execute("SELECT * FROM policy_rules WHERE workspace=? AND rule_id=?",
+                             (workspace, rule_id)).fetchone()
+            if not row:
+                raise Denied("rule_not_found")
+            self._verify_rule_signature(row)
+            epoch = self._bump_epoch(db, workspace)
+            db.execute("UPDATE policy_rules SET status='quarantined', policy_epoch=? WHERE workspace=? AND rule_id=?",
+                       (epoch, workspace, rule_id))
+            self._event(db, workspace, "policy_rule_quarantined", policy_epoch=epoch,
+                        rule_ids=json.dumps([rule_id]), gate_decision="quarantined")
+            return {"rule_id": rule_id, "status": "quarantined", "policy_epoch": epoch}
+
+    def revoke_policy_rule(self, workspace, rule_id):
+        with self._transaction(workspace, "policy_rule_revoke") as db:
+            _id(rule_id)
+            row = db.execute("SELECT * FROM policy_rules WHERE workspace=? AND rule_id=?",
+                             (workspace, rule_id)).fetchone()
+            if not row:
+                raise Denied("rule_not_found")
+            self._verify_rule_signature(row)
+            epoch = self._bump_epoch(db, workspace)
+            db.execute("UPDATE policy_rules SET status='revoked', policy_epoch=? WHERE workspace=? AND rule_id=?",
+                       (epoch, workspace, rule_id))
+            self._event(db, workspace, "policy_rule_revoked", policy_epoch=epoch,
+                        rule_ids=json.dumps([rule_id]), gate_decision="revoked")
+            return {"rule_id": rule_id, "status": "revoked", "policy_epoch": epoch}
+
+    def bump_policy_epoch(self, workspace):
+        with self._transaction(workspace, "policy_epoch_bump") as db:
+            epoch = self._bump_epoch(db, workspace)
+            self._event(db, workspace, "policy_epoch_bumped", policy_epoch=epoch, gate_decision="bumped")
+            return {"workspace": workspace, "policy_epoch": epoch}
+
     def issue(self, workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, units_per_call=1,
-              *, require_budget=False, intent_id=None, effect=None, effect_units=None):
+              *, require_budget=False, intent_id=None, effect=None, effect_units=None, rule_ids=None):
         with self._transaction(workspace, "issue") as db:
             for value in (grant_id, agent, run_id):
                 _id(value)
@@ -634,16 +909,27 @@ class ActionLedger:
                 ):
                     raise Denied("grant_conflict")
                 return self._public_grant(row)
+            encoded_rules = None
+            if rule_ids is not None:
+                if type(rule_ids) is not list or not rule_ids or any(type(r) is not str for r in rule_ids):
+                    raise Denied("invalid_input")
+                canonical_rules = sorted(set(rule_ids))
+                for rid in canonical_rules:
+                    _id(rid)
+                    self._check_rule_chain(db, workspace, rid)
+                encoded_rules = json.dumps(canonical_rules, separators=(",", ":"))
+            epoch = self._current_epoch(db, workspace)
             self._require_unused(db, workspace, intent_id)
             now = int(time.time())
             if expires_at <= now:
                 raise Denied("grant_expired")
             db.execute(
-                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_grants(workspace,grant_id,agent,run_id,tool,binding,expires_at,max_calls,created_at,units_per_call,intent_id,intent_effect,effect_units,policy_epoch,rule_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (workspace, grant_id, agent, run_id, tool, binding, expires_at, max_calls, now, units_per_call,
-                 intent_id, effect if intent_id is not None else None, encoded),
+                 intent_id, effect if intent_id is not None else None, encoded, epoch, encoded_rules),
             )
-            self._event(db, workspace, "grant_issued", grant_id=grant_id)
+            self._event(db, workspace, "grant_issued", grant_id=grant_id, policy_epoch=epoch,
+                        rule_ids=encoded_rules, gate_decision="issued")
             return self._public_grant(db.execute(
                 "SELECT * FROM action_grants WHERE workspace=? AND grant_id=?", (workspace, grant_id)
             ).fetchone())
@@ -695,8 +981,11 @@ class ActionLedger:
                     raise Denied("review_expired")
                 return {"approved_until": prior[0]}
             expires = min(now + 300, grant["expires_at"])
-            db.execute("INSERT INTO action_reviews VALUES(?,?,?,?,?)", (*cursor, expires))
-            self._event(db, workspace, "egress_approved", grant_id=grant_id)
+            epoch = self._current_epoch(db, workspace)
+            db.execute("INSERT INTO action_reviews(workspace,grant_id,generation,used_calls,approved_until,policy_epoch) VALUES(?,?,?,?,?,?)",
+                       (*cursor, expires, epoch))
+            self._event(db, workspace, "egress_approved", grant_id=grant_id, policy_epoch=epoch,
+                        rule_ids=grant["rule_ids"], gate_decision="approved")
             return {"approved_until": expires}
 
     def reserve(self, workspace, agent, run_id, grant_id, request_id, tool, binding, *, effect="external"):
@@ -738,6 +1027,12 @@ class ActionLedger:
             if effect in ("write", "external") and intent is None and self._intent_required(db):
                 raise Denied("intent_required")
             self._require_unused(db, workspace, intent)
+            current_epoch = self._current_epoch(db, workspace)
+            if grant["policy_epoch"] != current_epoch:
+                raise Denied("policy_epoch_stale")
+            if grant["rule_ids"] is not None:
+                for rid in json.loads(grant["rule_ids"]):
+                    self._check_rule_chain(db, workspace, rid)
             vector = json.loads(grant["effect_units"]) if grant["effect_units"] is not None else None
             if vector is None:
                 self._check_run(db, workspace, run_id, effect, grant["units_per_call"])
@@ -755,14 +1050,16 @@ class ActionLedger:
                 generation = self._generation(db, workspace, run_id)
                 if generation or (vector and "private_read" in vector):
                     # Advancing used_calls atomically consumes the approval, even on timeout.
-                    approval = db.execute("""SELECT 1 FROM action_reviews WHERE workspace=? AND grant_id=?
+                    approval = db.execute("""SELECT policy_epoch FROM action_reviews WHERE workspace=? AND grant_id=?
                                              AND generation=? AND used_calls=? AND approved_until>?""",
                                           (workspace, grant_id, generation, grant["used_calls"], now)).fetchone()
                     if not approval:
                         raise Denied("private_run")
+                    if approval[0] != current_epoch:
+                        raise Denied("policy_epoch_stale")
             operation_id = secrets.token_hex(24)
             db.execute(
-                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                "INSERT INTO action_operations(operation_id,workspace,agent,run_id,grant_id,request_id,status,created_at,effect,units,writer_epoch,intent_id,effect_units,effect_epoch,policy_fence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,1)",
                 (operation_id, workspace, agent, run_id, grant_id, request_id, "pending", now, effect, grant["units_per_call"],
                  WRITER_EPOCH, intent, grant["effect_units"]),
             )
@@ -770,7 +1067,8 @@ class ActionLedger:
                 "UPDATE action_grants SET used_calls=used_calls+1 WHERE workspace=? AND grant_id=?",
                 (workspace, grant_id),
             )
-            self._event(db, workspace, "reserved", grant_id=grant_id, operation_id=operation_id)
+            self._event(db, workspace, "reserved", grant_id=grant_id, operation_id=operation_id,
+                        policy_epoch=current_epoch, rule_ids=grant["rule_ids"], gate_decision="allow")
             return {"operation_id": operation_id, "status": "pending", "fresh": True}
 
     def check_receipt_scope(self, workspace, operation_id, tool, binding):

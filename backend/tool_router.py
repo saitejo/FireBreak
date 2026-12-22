@@ -28,6 +28,19 @@ class ActionGrant(Action):
     intent_id: str | None = Field(default=None, pattern=IDENT)
     effect_units: dict[str, int] | None = None
     units_per_call: int = Field(default=1, ge=1, le=1_000_000)
+    rule_ids: list[str] | None = None
+
+
+class PolicyRuleCreate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    rule_id: str = Field(pattern=IDENT)
+    incident_id: str = Field(pattern=IDENT)
+    source_doc: str = Field(min_length=1, max_length=256)
+    approver: str = Field(pattern=IDENT)
+    session_id: str = Field(pattern=IDENT)
+    payload: dict
+    supersedes_rule_id: str | None = Field(default=None, pattern=IDENT)
+    derived_from_rule_id: str | None = Field(default=None, pattern=IDENT)
 
 
 class Recovery(BaseModel):

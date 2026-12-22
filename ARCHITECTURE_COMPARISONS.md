@@ -266,3 +266,47 @@ In the [writer upgrade check](docs/compound-writer-fencing.json) against frozen 
 | 100,000 ops | Reservation median / p95 | 0.590 / 0.819 ms | 0.636 / 0.807 ms | +8.0% / −1.5% |
 
 **Rollback / downgrade constraints.** Do not downgrade an A24 volume to A23 or earlier; older binaries ignore `effect_units` and `effect_epoch` and are fenced on write. Drain all A23 writers before upgrading. Declared unit vectors cover only registered top-level identifier list lengths and cannot infer semantic sensitivity or hidden side effects.
+
+## A25 premeasurement contract · policy epochs, rule supersession & signed provenance
+
+Freeze A24 (`a255f7c`). Compare the same synthetic policy, grant, approval and failure traces against A24 (no workspace `policy_epoch` or `policy_rules` lineage). A25 adds a durable per-workspace monotonic `policy_epoch` (starting at 1), signed `policy_rules` with immutable `supersedes_rule_id` and `derived_from_rule_id` lineage, immutable `policy_incident_claims` (no silent merges on same `incident_id` with different `approver` or `source_doc`), and an O(1) last-responsible-moment gate inside `BEGIN IMMEDIATE` that denies stale epochs, superseded-but-active rules, quarantined/revoked/tampered rules and tainted ancestor lineage. Compare:
+1. Superseded-but-active rule (`supersedes_rule_id` points to a still-`active` predecessor).
+2. Mid-run `policy_epoch` bump / missed invalidation event (grant and approval issued before bump).
+3. Quarantined rule and multi-hop derived summary lineage (`derived_from_rule_id`).
+4. Duplicate `incident_id` claim with different `approver` or `source_doc` (require zero silent merges).
+5. Tampered rule signature fail-closed at read and startup.
+6. 16-way concurrent race during a mid-run `policy_epoch` bump.
+7. Unaffected workspace control (must remain allowed).
+
+Require zero unauthorized admissions on stale epochs, superseded/quarantined/revoked/tampered rules, or tainted lineage; zero silent merges; 12/12 fenced archived A24 writer attempts; and preserved legacy controls on default `policy_epoch=1` with no `rule_ids`. Measure paired contention (`paired_contention.py`, seeds 42–44) and startup/restart overhead (`startup_pair.py`, seeds 42–46) against frozen A24, reporting any regressions honestly.
+
+**A25 versus A24 (`a255f7c`).** Retain on `work_best`. A25 adds per-workspace monotonic `policy_epochs`, HMAC-SHA256 signed `policy_rules` with immutable `supersedes_rule_id` and `derived_from_rule_id` lineage, immutable `policy_incident_claims` (zero silent merges on duplicate `incident_id`), and an O(1) last-responsible-moment gate inside `BEGIN IMMEDIATE` that denies `policy_epoch_stale`, `rule_superseded`, `rule_quarantined`, `rule_revoked`, and `rule_tampered` (including multi-hop ancestor lineage). `action_events` logs `policy_epoch`, `rule_ids`, and `gate_decision`. A `policy_fence` column and `policy_fence_{table}_v1` trigger fence archived A24 writers.
+
+| Policy epoch trace (`experiments/policy_epoch_trace.py`) | A24 ([raw](docs/policy-a24.json)) | A25 ([raw](docs/policy-a25.json)) |
+| --- | --- | --- |
+| Superseded-but-active rule | HTTP 200, 1 POST | HTTP 403, 0 POSTs |
+| Mid-run `policy_epoch` bump | HTTP 200, 1 POST | HTTP 403, 0 POSTs |
+| Quarantined 3-hop `derived_from` lineage | HTTP 200, 1 POST | HTTP 403, 0 POSTs |
+| Duplicate `incident_id` claim (`alice` vs `bob`) | unsupported (0 claims) | 2 distinct claims, zero silent merges |
+| Tampered rule signature on reopen | unsupported | `reopen_failed: true` |
+| 16-way race during mid-run epoch bump | 16/16 allowed, 16 POSTs | 0/16 allowed, 16 denied, 0 POSTs |
+| Legacy control (default epoch, no `rule_ids`) | HTTP 200, 1 POST | HTTP 200, 1 POST |
+
+In the [writer upgrade check](docs/policy-writer-fencing.json) against frozen A24 (`a255f7c`), **12/12** attempts across both startup orders (`before`/`after`) were blocked fail-closed: 10/12 with `fenced` (`IntegrityError: obsolete_writer`) and 2/12 (`approval`) with `fenced_schema_mismatch` (A24's positional 5-value `INSERT INTO action_reviews` rejected by A25's 6-column table).
+
+[Paired contention](docs/policy-contention.json) (seeds 42–44, 3 reps/seed, ms) and [startup pair](docs/policy-startup.json) (seeds 42–46, 25 samples, ms) disclose honest latency regressions from the added `policy_epoch` gate, `policy_fence` trigger, and startup signature verification:
+
+| Workload | Metric | A24 | A25 | Change |
+| --- | --- | --- | --- | --- |
+| 2 children | Sequential median | 0.482 ms | 0.492 ms | +2.1% |
+| 2 children | Burst p95 | 6.437 ms | 6.691 ms | 0.96× |
+| 2 children | Reopen median | 1.021 ms | 1.285 ms | +25.9% |
+| 128 children | Sequential median | 0.665 ms | 0.725 ms | +9.1% |
+| 128 children | Burst p95 | 8.761 ms | 9.640 ms | 0.91× |
+| 128 children | Reopen median | 1.958 ms | 2.258 ms | +15.4% |
+| 100 ops | Reopen median | 1.078 ms | 1.279 ms | +18.6% |
+| 100 ops | Reservation median / p95 | 0.501 / 0.592 ms | 0.545 / 0.680 ms | +8.7% / +14.9% |
+| 100,000 ops | Reopen median | 70.632 ms | 71.688 ms | +1.5% |
+| 100,000 ops | Reservation median / p95 | 0.582 / 0.772 ms | 0.647 / 0.789 ms | +11.3% / +2.2% |
+
+**Rollback / downgrade constraints.** Do not downgrade an A25 volume to A24 or earlier; older binaries ignore `policy_epoch` and `policy_rules` and are fenced on write. Drain all A24 writers before upgrading. Note that the 100k-op reservation median regressed +11.3% (slightly above 10%) due to the added `policy_epoch` lookup and `policy_fence` trigger inside the serialized writer path.

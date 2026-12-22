@@ -1,0 +1,36 @@
+{
+  "policy_support": true,
+  "superseded_rule": {
+    "status": 403,
+    "posts": 0
+  },
+  "epoch_bump": {
+    "status": 403,
+    "posts": 0
+  },
+  "quarantined_lineage": {
+    "status": 403,
+    "posts": 0
+  },
+  "duplicate_incident_claim": {
+    "supported": true,
+    "claims": 2,
+    "approvers": [
+      "alice",
+      "bob"
+    ]
+  },
+  "tampered_signature": {
+    "supported": true,
+    "reopen_failed": true
+  },
+  "race_epoch_bump": {
+    "allowed": 0,
+    "denied": 16,
+    "posts": 0
+  },
+  "legacy_control": {
+    "status": 200,
+    "posts": 1
+  }
+}

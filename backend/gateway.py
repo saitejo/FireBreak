@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actions import ActionLedger
-from backend.tool_router import ActionGrant, Invocation, Recovery, Review, registry, unique
+from backend.tool_router import ActionGrant, Invocation, PolicyRuleCreate, Recovery, Review, registry, unique
 from backend.intake import Inbox
 from backend.ledger import Denied, Ledger
 from backend.refunds import StripeRefunds
@@ -320,6 +320,26 @@ def create_app(env=None, *, transport=None):
         return result
 
     if tools:
+        @app.post("/v1/policy/rules", dependencies=[Depends(reviewer)])
+        def create_policy_rule(body: PolicyRuleCreate):
+            return app.state.actions.create_policy_rule(workspace, **body.model_dump())
+
+        @app.get("/v1/policy/rules", dependencies=[Depends(reviewer)])
+        def list_policy_rules():
+            return app.state.actions.list_policy_rules(workspace)
+
+        @app.post("/v1/policy/rules/{rule_id}/quarantine", dependencies=[Depends(reviewer)])
+        def quarantine_policy_rule(rule_id: Identifier):
+            return app.state.actions.quarantine_policy_rule(workspace, rule_id)
+
+        @app.post("/v1/policy/rules/{rule_id}/revoke", dependencies=[Depends(reviewer)])
+        def revoke_policy_rule(rule_id: Identifier):
+            return app.state.actions.revoke_policy_rule(workspace, rule_id)
+
+        @app.post("/v1/policy/epoch/bump", dependencies=[Depends(reviewer)])
+        def bump_policy_epoch():
+            return app.state.actions.bump_policy_epoch(workspace)
+
         @app.post("/v1/action-grants", dependencies=[Depends(trusted)])
         def issue_action(body: ActionGrant):
             now = int(time.time())

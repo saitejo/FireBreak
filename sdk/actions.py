@@ -80,7 +80,7 @@ class ActionIssuerClient(_Client):
             raise GatewayError("Invalid run budget response")
         return body
 
-    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None):
+    def issue(self, *, grant_id, agent, run_id, tool, arguments, expires_at, max_calls, units_per_call=1, intent_id=None, effect_units=None, rule_ids=None):
         if type(max_calls) is not int or not 1 <= max_calls <= 1000:
             raise ValueError("Invalid max_calls")
         if type(units_per_call) is not int or not 1 <= units_per_call <= 1_000_000:
@@ -106,12 +106,26 @@ class ActionIssuerClient(_Client):
             if intent_id is None or max_calls != 1 or units_per_call != effect_units[primary]:
                 raise ValueError("Compound grants require an intent and matching primary units")
             body["effect_units"] = dict(effect_units)
+        if rule_ids is not None:
+            if type(rule_ids) is not list or not rule_ids or any(type(r) is not str for r in rule_ids):
+                raise ValueError("Invalid rule_ids")
+            body["rule_ids"] = sorted({_identifier(r) for r in rule_ids})
         if units_per_call != 1:
             body["units_per_call"] = units_per_call
         result = self._post("/v1/action-grants", body)
-        public = {k: v for k, v in body.items() if k != "arguments"}
+        public = {k: v for k, v in body.items() if k not in ("arguments", "rule_ids")}
         if any(type(result.get(k)) is not type(v) or result[k] != v for k, v in public.items()):
             raise GatewayError("Invalid action grant response")
+        if rule_ids is not None:
+            echo_rules = result.get("rule_ids")
+            if isinstance(echo_rules, str):
+                try:
+                    echo_rules = json.loads(echo_rules)
+                except ValueError:
+                    raise GatewayError("Invalid action grant response") from None
+            if echo_rules != body["rule_ids"]:
+                raise GatewayError("Invalid action grant response")
+            public["rule_ids"] = list(body["rule_ids"])
         if effect_units is not None:
             echo = result.get("effect_units")
             if (type(echo) is not dict or set(echo) != set(effect_units)
@@ -154,3 +168,43 @@ class ActionAgentClient(_Client):
                 or "result" in result and not isinstance(result["result"], dict)):
             raise UncertainAction("Invalid action result")
         return {k: result[k] for k in ("operation_id", "status", "fresh", "result") if k in result}
+
+
+class PolicyOperatorClient(_Client):
+    """Operator-scoped client for A25 policy epochs, signed rules, and quarantine."""
+
+    def create_policy_rule(self, *, rule_id, incident_id, source_doc, approver, session_id,
+                           payload, supersedes_rule_id=None, derived_from_rule_id=None):
+        if type(source_doc) is not str or not source_doc.strip() or len(source_doc) > 256:
+            raise ValueError("Invalid source_doc")
+        body = {
+            "rule_id": _identifier(rule_id),
+            "incident_id": _identifier(incident_id),
+            "source_doc": source_doc,
+            "approver": _identifier(approver),
+            "session_id": _identifier(session_id),
+            "payload": _arguments(payload),
+        }
+        if supersedes_rule_id is not None:
+            body["supersedes_rule_id"] = _identifier(supersedes_rule_id)
+        if derived_from_rule_id is not None:
+            body["derived_from_rule_id"] = _identifier(derived_from_rule_id)
+        return self._post("/v1/policy/rules", body)
+
+    def list_policy_rules(self):
+        try:
+            response = self._http.get("/v1/policy/rules")
+        except Exception:
+            raise GatewayError("Gateway request failed") from None
+        if not 200 <= response.status_code < 300:
+            raise GatewayError(f"Gateway returned HTTP {response.status_code}")
+        return response.json()
+
+    def quarantine_policy_rule(self, rule_id):
+        return self._post(f"/v1/policy/rules/{_identifier(rule_id)}/quarantine", {})
+
+    def revoke_policy_rule(self, rule_id):
+        return self._post(f"/v1/policy/rules/{_identifier(rule_id)}/revoke", {})
+
+    def bump_policy_epoch(self):
+        return self._post("/v1/policy/epoch/bump", {})

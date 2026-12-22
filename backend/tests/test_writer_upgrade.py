@@ -10,7 +10,7 @@ from experiments.run_budget import LIMITS
 
 class StaleEvents(ActionLedger):
     @staticmethod
-    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None):
+    def _event(db, workspace, event, reason=None, grant_id=None, operation_id=None, run_id=None, parent_run_id=None, **_):
         # A18 insert shape. A17 did not include parent_run_id either.
         db.execute("""INSERT INTO action_events(workspace,event,reason,grant_id,operation_id,timestamp,run_id,parent_run_id)
                       VALUES(?,?,?,?,?,?,?,?)""",

@@ -104,6 +104,8 @@ A12 requires a separate `FB_REFUND_AGENTS` identity map in hybrid deployments. N
 
 A14–A17 add aggregate workflow caps, weighted grants, verified accounting totals and independent checks of explicit batch size. See [workflow budgets](RUN_SDK.md) before configuring `FB_REQUIRE_RUN_BUDGET=yes` and `unit_field`. The flat argument list must reflect the real effect of the handler.
 
-## Current boundary for compound effects
+A18–A24 add one-level parent/child runs (`parent_run_id`), cross-grant action intents (`intent_id`, `FB_REQUIRE_ACTION_INTENT=yes`), compound tool effects (`effect_fields` and `effect_units`), and exact operator review even at generation zero for compound `private_read` + `external` actions.
 
-A tool has one registered effect. A handler that both retrieves previously unseen private data and sends it elsewhere cannot be fully modeled by that single label. Split such work into an explicitly mediated private read and an exact external action under the same family, with independent operator review. Do not use a general handler to perform unlisted follow-up actions. For replacement grants, configure [business intents](INTENTS.md) using a stable issuer-owned identifier.
+## Compound effects & MCP integration
+
+Configure a tool with a primary `effect` and an optional `effect_fields` mapping (for example `{"external": "recipients", "private_read": "records", "write": "tickets"}`). The mapped fields must be nonempty top-level lists of nonblank strings or integer IDs. Compound grants require `intent_id`, `max_calls=1`, a run budget, and matching primary `units_per_call`. A compound `private_read` + `external` action requires exact operator approval even at generation zero on a fresh run. See [workflow budgets](RUN_SDK.md#compound-tool-effects) and [MCP integration](MCP_INTEGRATION.md) for the `<20`-line `FirebreakMCPAdapter` wrapper.

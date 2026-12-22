@@ -80,6 +80,12 @@ A registered handler can declare `effect_fields` (2–4 dimensions, with `write`
 
 A SQLite trigger (`count_secondary_effects`) maintains secondary dimensions in `action_totals`, and startup independently recomputes them via `json_each(o.effect_units)`. A separate `effect_epoch` column and `effects_{table}_v1` trigger fence archived A23 writers so they cannot admit operations that ignore `effect_units`. [Paired measurements](../ARCHITECTURE_COMPARISONS.md) record both the safety outcomes and the modest reopen/sequential latency overhead. Declared vectors bound registered list lengths only and cannot infer semantic sensitivity.
 
+## Policy epochs, rule supersession, and signed provenance (A25)
+
+Each workspace carries a monotonic `policy_epoch` (starting at 1), incremented whenever an operator bumps the epoch or supersedes, quarantines, or revokes a rule in `policy_rules`. Rules are signed with HMAC-SHA256 (`FB_POLICY_SIGNING_KEY` or a persisted workspace key in `action_policy_keys`) and verified fail-closed on read, issuance, reservation, and startup. Immutable `supersedes_rule_id` and `derived_from_rule_id` links reject cycles, duplicate successors, and cross-workspace references. Recording a rule always appends a distinct row to `policy_incident_claims` so duplicate `incident_id` claims never silently merge.
+
+Grants and approvals record the `policy_epoch` at creation, and grants may bind optional `rule_ids`. Inside `BEGIN IMMEDIATE`, `reserve(...)` checks that the grant and any approval match the current workspace `policy_epoch` and that every bound rule and `derived_from_rule_id` ancestor is active, unsuperseded, and untampered. `action_events` logs `policy_epoch`, `rule_ids`, and `gate_decision`. A `policy_fence` column and `policy_fence_{table}_v1` trigger prevent archived A24 writers from mutating an upgraded volume.
+
 ## Writer contention and restart
 
 The gateway admits SQLite writers through one process-local lock per ledger. It acquires that lock before attempting the database writer lock. A transaction still needs `BEGIN IMMEDIATE`. Another instance cannot bypass the database constraint. A separate snapshot connection serves reads. Each admission commits before its network call. No request holds the writer while waiting for a remote handler.

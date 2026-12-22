@@ -144,3 +144,13 @@ with ActionIssuerClient(os.environ["FIREBREAK_URL"], os.environ["FIREBREAK_ISSUE
 The issuer supplies two to four effect dimensions with integer counts from 1 through 1,000,000. At least one dimension must be write or external. Compound grants require an intent ID, one call and a run budget. The SDK checks the primary count against `units_per_call` and verifies the exact vector in the response. The agent cannot choose the vector.
 
 A compound private-read and external action requires exact operator approval even at generation zero on a fresh run. Use the existing operator approval route with the grant's exact arguments and current generation and used-call count. The issuer must verify the handler's actual effects and the meaning of each item. Counts cannot bound unreported downstream work or replace provider-side idempotency.
+
+## Policy epochs and signed rules (A25)
+
+`ActionIssuerClient.issue(...)` accepts optional `rule_ids=["r1", ...]` (sorted and deduplicated client-side). `PolicyOperatorClient` wraps the operator-authenticated A25 endpoints:
+
+- `create_policy_rule(rule_id=..., incident_id=..., source_doc=..., approver=..., session_id=..., payload=..., supersedes_rule_id=None, derived_from_rule_id=None)`
+- `list_policy_rules()`
+- `quarantine_policy_rule(rule_id)`
+- `revoke_policy_rule(rule_id)`
+- `bump_policy_epoch()`

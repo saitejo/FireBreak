@@ -35,6 +35,10 @@ def attempt(fn):
     except sqlite3.IntegrityError as exc:
         assert "obsolete_writer" in str(exc), str(exc)
         return "fenced"
+    except sqlite3.OperationalError as exc:
+        if "columns but" in str(exc) and "values were supplied" in str(exc):
+            return "fenced_schema_mismatch"
+        raise
     except Denied as exc:
         return exc.reason
     return "accepted"
