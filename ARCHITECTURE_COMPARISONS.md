@@ -176,3 +176,18 @@ Compare the immediately preceding A20 to a per-ledger admission queue that reduc
 [Strict policy checks](backend/tests/test_intent_policy.py) covered configuration, binding conflicts, failed lookup, revocation, credential changes, status visibility and startup corruption. [Sibling races](backend/tests/test_intent_race.py) included a reviewed external action and an independent workspace. Archived A19 attempts at both startup orders were fenced in all 12 [writer scenarios](experiments/writer_upgrade.py). A17 migration still passed. The full A20 suite passed 337 tests.
 
 Adopt for customer-managed actions with trusted, persisted business IDs. Unkeyed mode preserves legacy compatibility and its risk. Requiring IDs is a durable, one-way choice per volume. A keyed reservation stays spent even if a process dies before dispatch. Lost work and indefinite retention are real costs. No automatic backfill is safe for unkeyed history. This does not prove exactly-once remote effects. See [the safety argument and recovery boundary](docs/INTENTS.md).
+
+**A21 versus A20 (711866a).** A process-local lock now serializes writer admission before opening a connection. SQLite still decides ownership across instances. Handler traffic stays outside the lock. All 18 matched burst p95 comparisons improved. Full [raw profiles](docs/paired-contention.json) and [harness](experiments/paired_contention.py). Each entry is the median of nine repetition statistics in milliseconds. With only 12 requests, nearest-rank burst p95 is the maximum observed wait plus work in that repetition.
+
+| Children | Version | Sequential median / p95 | Burst median / p95 | Reopen median |
+| --- | --- | --- | --- | --- |
+| 2 | A20 | 0.818 / 1.071 | 34.478 / 97.604 | 1.858 |
+| 2 | A21 | 0.837 / 1.055 | 5.815 / 10.523 | 1.355 |
+| 128 | A20 | 1.038 / 1.305 | 34.528 / 126.880 | 3.955 |
+| 128 | A21 | 1.011 / 1.272 | 7.133 / 12.926 | 2.799 |
+
+Burst p95 ratios were 9.28× and 9.82×. The sequential median grew 2.37% at two children and fell 2.64% at 128. Accept within the registered thresholds. Local waiters receive no FIFO guarantee. A timeout cannot consume a grant. [Regression tests](backend/tests/test_writer_queue.py) exercised lock expiry, connection-open failure, and two competing ledger instances. The full suite passed 339 tests. There is no schema change from A20. Results apply to one local gateway and exclude network and handler completion.
+
+## A22 premeasurement contract · reuse one serialized writer
+
+Pair A21 with a lazily opened, process-owned writer connection protected by the same lock, retaining synchronous FULL and explicit BEGIN IMMEDIATE. Keep independent read snapshots and the database as the cross-instance authority. Use the same three seeds, repetitions, sizes, concurrency and estimator as A21. Require at least 10% lower sequential median at both sizes, no regression in the median of burst p95 at either size, and lower sequential median than the recorded A20 values at both sizes. Reject on any failed safety invariant, leaked transaction, file replacement silently accepted, cross-process connection reuse, or failure to close on gateway shutdown. Report every measured dimension including reopen. Do not relax durability or batch requests to meet the threshold.

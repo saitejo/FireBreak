@@ -3,12 +3,14 @@ from contextlib import contextmanager
 import re
 import secrets
 import sqlite3
+import threading
 import time
 
 from backend.ledger import Denied
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _TOOL = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\Z")
+WRITER_WAIT_SECONDS = 30
 WRITER_EPOCH = 2
 MAX_CHILDREN = 128
 EFFECTS = ("read", "private_read", "write", "external")
@@ -206,6 +208,7 @@ class ActionLedger:
     def __init__(self, path, *, require_budget=False, require_intent=False):
         self.require_budget = require_budget
         self.path = path
+        self._writer = threading.Lock()
         with self._connection() as db:
             db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
@@ -266,8 +269,8 @@ class ActionLedger:
                 raise
 
     @contextmanager
-    def _connection(self):
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+    def _connection(self, timeout=WRITER_WAIT_SECONDS):
+        db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA synchronous=FULL")
@@ -283,9 +286,23 @@ class ActionLedger:
         )
 
     @contextmanager
+    def _write_connection(self):
+        # Serialize local contenders before opening SQLite. Other instances and processes
+        # still coordinate through BEGIN IMMEDIATE. No handler call holds this lock.
+        deadline = time.monotonic() + WRITER_WAIT_SECONDS
+        if not self._writer.acquire(timeout=WRITER_WAIT_SECONDS):
+            raise sqlite3.OperationalError("local writer wait expired")
+        try:
+            remaining = max(0.0, deadline - time.monotonic())
+            with self._connection(timeout=remaining) as db:
+                yield db
+        finally:
+            self._writer.release()
+
+    @contextmanager
     def _transaction(self, workspace, action):
         _id(workspace)
-        with self._connection() as db:
+        with self._write_connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("SAVEPOINT action")
             try:
