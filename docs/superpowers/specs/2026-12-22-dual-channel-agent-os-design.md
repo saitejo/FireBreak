@@ -148,6 +148,12 @@ These exact contracts resolve every integration detail against `backend/gateway.
    - **Insecure code detected in output:** Annotate/block dangerous patterns (e.g., hardcoded secrets, `rm -rf`, raw SQL string concatenation, unsafe `eval`/`subprocess(shell=True)`) per profile policy.
    - **External scorer timeout / error:** Escalate run risk score + enforce strict intent alignment and output checks (configurable `fail_closed_on_scorer_error: true` to hard-block on scorer outage for high-security profiles).
 
+6. **Self-Immunizing Red-Team vs. Blue-Team Training Loop (`backend/redteam_trainer.py`, `training/train_neural_guard.py`):**
+   - **On-the-go learning from production inner catches:** Whenever a brand-new attack slips past the outer ingress filter but is caught deterministically inside Firebreak (canary hit, control-field taint violation, intent drift block, or tool ledger denial), the original triggering prompt is captured in a signed Hard-Negative Queue.
+   - **Adaptive Red-Team vs. Blue-Team self-play:** Uses Firebreak's Thompson-sampling `AdaptiveAttacker` (`backend/redteam.py` + expanded encoding/paraphrase/indirect-wrap mutators) to probe the current Blue-Team filter, discover bypasses, and retrain the ingress model on both Red-Team bypasses and confirmed production hard negatives.
+   - **Regression-Gated Promotion & Instant Rollback:** Every retrained model is tested against a frozen benign-utility + attack holdout set before promotion. It is only activated as a new signed model version if attack recall improves and benign false positives stay under threshold, with 1-click rollback to any prior version.
+   - **Optional Neural Model Trainer (`training/train_neural_guard.py`):** Reproducible fine-tuning / ONNX export path for teams using compact pre-trained transformers (e.g., DeBERTa / PromptGuard-2 / MiniLM) plugged into the uncertainty-band scorer, keeping minimal Docker/CI zero-bloat.
+
 7. **Shadow Auto-Discovery Safety Rule:**
    - Shadow mode (`mode: "shadow"`) observes system prompts, tool schemas, and benign traffic to generate draft policy proposals (`GET /v1/runtime/proposals`: domain scope updates, inferred tool parameter roles, compartment tags, schema hashes).
    - Proposals **never** auto-promote silently into active enforcement; an operator explicitly reviews and approves them (`POST /v1/runtime/proposals/{id}/approve`), preventing attackers from poisoning learned policies during shadow observation.
@@ -177,6 +183,6 @@ These exact contracts resolve every integration detail against `backend/gateway.
 ## 6. Constraints & Invariants
 
 - Strictly on `work_best` in `/Users/saitejomurtula1/Desktop/Hackathon/Project`; never touch `main`, `codex/firebreak-agent-security`, `Dockerfile`, or `railway.json`.
-- Zero new multi-GB dependencies; works offline in `.venv` (`numpy`, `fastapi`, `uvicorn`, `httpx`, `pydantic`).
+- **Dependency & CI/CD Contract:** Runtime modules (`backend/runtime_ingress.py`, `external_scorer.py`, `dual_channel.py`, `output_shield.py`, `autodiscovery.py`, `redteam_trainer.py`, `llm_proxy.py`) use **pure Python stdlib + `httpx`/`fastapi`/`pydantic`** (zero `numpy` required at runtime so minimal `deploy/requirements.txt` and `deploy/Dockerfile` pass cleanly). Every commit must pass `.github/workflows/ci.yml`: `ruff check`, `pytest -q`, `python eval_benchmark.py`, `python verify_release.py`, and `cd frontend && npm run lint && npm run build`.
 - CPU latency targets: Ingress filter `p95 < 5 ms`, Dual-Channel taint check `p95 < 2 ms`, Output Shield `p95 < 5 ms`.
 - One-Way Safety: no ML/semantic model can ever grant a tool call, clear taint, or bypass the deterministic execution ledger.
