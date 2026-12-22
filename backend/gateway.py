@@ -99,9 +99,11 @@ def _authorize(request: Request, tokens):
     raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Bearer"})
 
 
-def create_app(env=None, *, transport=None):
+def create_app(env=None, *, transport=None, llm_transport=None, external_scorer=None):
     env = os.environ if env is None else env
     mode = env.get("FB_MODE", "site")
+    runtime_os = env.get("FB_RUNTIME_OS", "no") == "yes"
+    llm_max_body = min(1_048_576, max(8192, int(env.get("FB_LLM_MAX_BODY_BYTES", "262144"))))
     workspace = env.get("FB_WORKSPACE", "")
     operator = env.get("FB_OPERATOR_TOKEN", "")
     issuer = env.get("FB_ISSUER_TOKEN", "")
@@ -129,7 +131,7 @@ def create_app(env=None, *, transport=None):
             raise RuntimeError("FB_REFUND_AGENTS is only valid in hybrid mode")
         else:
             refund_agents = agents if key else {}
-        if not key and not tools:
+        if not key and not tools and not runtime_os:
             raise RuntimeError("Configure FB_TOOLS or the Stripe adapter")
         if key:
             daily = int(env.get("FB_DAILY_LIMIT_CENTS", "0"))
@@ -168,7 +170,7 @@ def create_app(env=None, *, transport=None):
                 app.state.inbox = Inbox(root / "pilots.db")
             yield
         else:
-            if tools:
+            if tools or runtime_os:
                 app.state.actions = ActionLedger(str(root / "actions.db"), require_budget=required == "yes",
                                                  require_intent=intent_required == "yes",
                                                  lock=env.get("FB_EXCLUSIVE_LOCK") == "yes")
@@ -182,7 +184,7 @@ def create_app(env=None, *, transport=None):
                     if key:
                         app.state.stripe.close()
             finally:
-                if tools:
+                if tools or runtime_os:
                     app.state.actions.close()
 
     app = FastAPI(title="Firebreak", version="5.0.0", lifespan=lifespan, docs_url=None,
@@ -193,9 +195,11 @@ def create_app(env=None, *, transport=None):
         if request.method == "POST":
             if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                 return JSONResponse({"detail": "expected_json"}, 415)
+            req_path = request.url.path
+            max_body = llm_max_body if (runtime_os and (req_path in ("/v1/chat/completions", "/v1/messages") or req_path.startswith("/v1/runtime/"))) else 8192
             raw = bytearray()
             async for chunk in request.stream():
-                if len(raw) + len(chunk) > 8192:
+                if len(raw) + len(chunk) > max_body:
                     return JSONResponse({"detail": "body_too_large"}, 413)
                 raw.extend(chunk)
             try:
@@ -324,6 +328,42 @@ def create_app(env=None, *, transport=None):
 
     def worker(request: Request):
         return _authorize(request, agents)
+
+    if runtime_os:
+        from backend.llm_proxy import create_runtime_router
+
+        app.include_router(
+            create_runtime_router(
+                workspace=workspace,
+                env=env,
+                trusted=trusted,
+                reviewer=reviewer,
+                worker=worker,
+                llm_transport=llm_transport,
+                external_scorer=external_scorer,
+            )
+        )
+        if not tools:
+            @app.get("/v1/audit/verify", dependencies=[Depends(reviewer)])
+            def verify_audit_chain_rt():
+                return app.state.actions.verify_audit_chain(workspace)
+
+            @app.get("/v1/audit/export", dependencies=[Depends(reviewer)])
+            def export_audit_rt():
+                return app.state.actions.export_audit(workspace)
+
+            @app.get("/v1/audit/merkle-root", dependencies=[Depends(reviewer)])
+            def audit_merkle_root_rt():
+                return app.state.actions.audit_merkle_root(workspace)
+
+            @app.get("/v1/audit/proof/{seq}", dependencies=[Depends(reviewer)])
+            def audit_inclusion_proof_rt(seq: int):
+                try:
+                    return app.state.actions.audit_inclusion_proof(workspace, seq)
+                except Denied as exc:
+                    if exc.reason == "audit_entry_not_found":
+                        raise HTTPException(404, exc.reason) from None
+                    raise
 
     @app.get("/v1/overview", dependencies=[Depends(reviewer)])
     def overview():

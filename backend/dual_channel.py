@@ -407,7 +407,11 @@ class DualChannelSession:
                 if prompt_tokens and len(prompt_tokens & desc_tokens) >= 2:
                     chosen.add(name)
                     continue
-                if any(pt[:5] == dt[:5] and len(pt) >= 5 and len(dt) >= 5 for pt in prompt_tokens for dt in desc_tokens):
+                if any(
+                    pt[:5] == dt[:5] and pt != dt and len(pt) >= 5 and len(dt) >= 5
+                    for pt in prompt_tokens
+                    for dt in desc_tokens
+                ):
                     if any(nt in prompt_tokens for nt in name_tokens):
                         chosen.add(name)
             aligned = frozenset(chosen)
